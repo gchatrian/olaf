@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template of the LaunchAgent for Olaf's nightly job (macOS).
+  The installer copies it to ~/Library/LaunchAgents/local.{{ID}}.nightly.plist.
+  If the Mac is asleep at that time, launchd runs the job on wake; if it is off,
+  the run is skipped.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.{{ID}}.nightly</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>{{DIR}}/script/nightly.sh</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>{{DIR}}</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>{{HOME}}/.local/bin:{{HOME}}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>HOME</key>
+		<string>{{HOME}}</string>
+	</dict>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>{{HOUR}}</integer>
+		<key>Minute</key>
+		<integer>{{MINUTE}}</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>{{DIR}}/log/nightly.launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>{{DIR}}/log/nightly.launchd.log</string>
+</dict>
+</plist>

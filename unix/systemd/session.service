@@ -1,0 +1,24 @@
+# Template of the systemd user unit for Olaf's always-on session.
+# The installer copies it to ~/.config/systemd/user/{{ID}}.service, replacing
+# {{ID}} and {{DIR}} with the actual values.
+#
+# KillMode=mixed: on stop, systemd sends SIGTERM to service.sh only, which closes
+# the session gracefully (Claude first, then the tmux server); whatever is left in
+# the service's control group is then killed (SIGKILL).
+# With the default (control-group) the tmux server would receive SIGTERM together
+# with service.sh and could exit before service.sh finds the processes to close:
+# tmux keeps them in a separate scope (tmux-spawn-*.scope).
+
+[Unit]
+Description=Olaf ({{ID}}) - always-on Claude Code with Telegram
+
+[Service]
+Type=simple
+WorkingDirectory={{DIR}}
+ExecStart={{DIR}}/script/service.sh
+Restart=always
+RestartSec=15
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

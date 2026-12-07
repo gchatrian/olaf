@@ -1,0 +1,15 @@
+# Template of the systemd user timer for Olaf's nightly job.
+# The installer copies it to ~/.config/systemd/user/{{ID}}-nightly.timer
+# with the time set in NIGHT_TIME (olaf.conf).
+# Persistent=true: if the computer was off at that time, the job runs as soon
+# as it is powered on again.
+
+[Unit]
+Description=Olaf ({{ID}}) - every night at {{NIGHT_TIME}}
+
+[Timer]
+OnCalendar=*-*-* {{NIGHT_TIME}}:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

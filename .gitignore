@@ -1,0 +1,11 @@
+# System and temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak
+
+# Credentials: they must never end up in the repository
+.env
+*.env
+.credentials.json

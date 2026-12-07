@@ -1,0 +1,142 @@
+# Olaf
+
+Olaf turns [Claude Code](https://claude.com/claude-code) into an always-on system administrator and personal assistant for a single computer, operated from Telegram.
+
+![Olaf at work: a request sent from Telegram, the confirmation asked before a critical operation, and the journal written on the host](docs/images/demo.gif)
+
+It runs as a user-level service on Linux, macOS or Windows. You send it tasks in a Telegram chat ("how much disk space is left?", "install this package", "update the system"); it carries them out on the machine and reports back.
+
+> **Warning:** Olaf executes real commands on the host and, in the default configuration, does so without asking for permission each time. Read [docs/security.md](docs/security.md) before leaving it unattended.
+
+## Features
+
+- **Telegram interface.** Tasks arrive from a Telegram bot you own; replies go to the same chat. Only accounts you have paired can talk to it.
+- **Written rules.** Behavior is defined in a plain-text rules file (`CLAUDE.md`) that you can read and edit.
+- **Confirmation for critical operations.** Deleting data, changing network or user settings, restarting the machine, spending money, publishing in your name and changing its own rules all require your explicit confirmation.
+- **Journal.** Every task is recorded in a dated journal file.
+- **Compact memory.** A nightly job summarizes the recent journal into a compact memory file and restarts the session, so context carries over from day to day.
+- **Supervised session.** The session starts at boot or login and is restarted automatically if it exits.
+
+## Requirements
+
+- A computer that stays on, with at least 4 GB of RAM: a Raspberry Pi 4 or 5, any other Linux system with systemd, a Mac running macOS 13 or later, or a PC running Windows 10 or 11.
+- A Claude subscription that includes Claude Code (Pro or higher).
+- A Telegram account.
+
+The Telegram connection uses the Claude Code "channels" feature, which is a research preview: its commands may change in future releases.
+
+## Installation
+
+Follow the guide for the host operating system. Each guide covers the full path from a blank machine to a running, paired installation.
+
+| Platform | Guide |
+|---|---|
+| Linux (worked example: Raspberry Pi) | [docs/install-linux.md](docs/install-linux.md) |
+| macOS | [docs/install-macos.md](docs/install-macos.md) |
+| Windows | [docs/install-windows.md](docs/install-windows.md) |
+
+In short, on Linux and macOS:
+
+```bash
+git clone <repository-url> ~/olaf-src
+cd ~/olaf-src
+./install.sh
+```
+
+On Windows, from PowerShell:
+
+```powershell
+git clone <repository-url> "$HOME\olaf-src"
+cd "$HOME\olaf-src"
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+`<repository-url>` is the URL shown by the **Code** button on the repository page.
+
+The installer creates Olaf's working folder (`~/olaf` by default) and registers the session and the nightly job for the current user. It does not require administrator privileges. Connecting the Telegram bot and pairing your account are covered in the guides.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/usage.md](docs/usage.md) | Daily operation, the `olaf` command, configuration reference, updates, backup, uninstallation |
+| [docs/security.md](docs/security.md) | What Olaf can do, the risks, the built-in safeguards and how to harden an installation |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Diagnostics and fixes, by symptom |
+
+## Architecture
+
+```
+ Telegram chat
+       |
+       v
+ Telegram bot (yours)
+       |
+       v
+ Claude Code Telegram plugin           (on the host)
+       |
+       v
+ always-on Claude Code session, running in Olaf's working folder
+       |-- CLAUDE.md             rules
+       |-- olaf.conf             settings
+       |-- journal/days/         journal, one file per day
+       `-- journal/recent.md     compact memory, rewritten every night
+```
+
+The installer registers two components, both under the current user:
+
+- **Session**: starts at boot or login and is relaunched if it exits.
+- **Nightly job**: at a configurable time (03:45 by default) regenerates the compact memory from the journal and restarts the session.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Autostart | systemd user service | LaunchAgent | Scheduled task |
+| Session host | `tmux` | `tmux` | PowerShell window |
+| Nightly job | systemd user timer | LaunchAgent with a calendar interval | Scheduled task |
+
+## The `olaf` command
+
+The installer adds one command, identical on all platforms:
+
+| Command | Description |
+|---|---|
+| `olaf status` | Show service state, session, autostart, nightly job, Claude login, Telegram token and plugin |
+| `olaf start` | Start the session |
+| `olaf stop` | Stop the session |
+| `olaf restart` | Restart the session (required after editing `olaf.conf`) |
+| `olaf show` | Attach to the running session |
+| `olaf compact` | Run the nightly job now |
+| `olaf log` | Show the most recent log lines |
+| `olaf help` | List the commands |
+
+See [docs/usage.md](docs/usage.md) for details.
+
+## Repository layout
+
+```
+install.sh, uninstall.sh         installer and uninstaller for Linux and macOS
+install.ps1, uninstall.ps1       installer and uninstaller for Windows
+template/                        initial files: rules, settings, empty memory,
+                                 prompt for the nightly summary
+unix/script/                     runtime scripts for Linux and macOS
+unix/systemd/, unix/launchd/     service templates for Linux and macOS
+windows/script/                  runtime scripts for Windows
+docs/                            documentation
+LICENSE                          MIT license
+```
+
+The installer is idempotent. Running it again updates the scripts and service definitions and leaves the rules, the settings, the journal and the memory untouched.
+
+The repository contains no tokens, passwords or journals; these exist only on the host.
+
+## Security summary
+
+- **Anyone who can write to Olaf can run commands on the host.** After pairing, restrict access with `/telegram:access policy allowlist`, as described in the installation guides.
+- **The bot token is a credential.** Do not share it or paste it into a chat.
+- **Confirmations for critical operations are rules, not a technical control.** The model follows them, but nothing enforces them at the system level.
+- **Prefer a dedicated machine** that holds no data you cannot afford to lose.
+
+The full discussion is in [docs/security.md](docs/security.md).
+
+## License
+
+Released under the [MIT License](LICENSE).

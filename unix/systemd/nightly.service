@@ -1,0 +1,13 @@
+# Template of the systemd user unit for Olaf's nightly job.
+# The installer copies it to ~/.config/systemd/user/{{ID}}-nightly.service.
+# Started by the {{ID}}-nightly.timer timer (or by "olaf compact").
+
+[Unit]
+Description=Olaf ({{ID}}) - nightly job: compact memory and restart
+
+[Service]
+Type=oneshot
+WorkingDirectory={{DIR}}
+ExecStart={{DIR}}/script/nightly.sh
+# nightly.sh already limits the compaction to 30 minutes: this is a safety net.
+TimeoutStartSec=45min

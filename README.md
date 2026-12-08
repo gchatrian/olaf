@@ -22,6 +22,16 @@ Olaf has two jobs.
 
 Anything you can describe in a sentence and that a computer with a browser can do is a candidate. You add a new skill by writing a rule in plain English in its `CLAUDE.md`.
 
+### Example: watering chili peppers
+
+An integration in progress shows where the assistant meets the physical world. In the garden, a Raspberry Pi Pico W runs on a solar panel and a battery. It reads soil moisture sensors, a thermometer and the panel and battery voltages, and drives a latching solenoid valve on the irrigation line. It sends its telemetry over Wi-Fi to Olaf.
+
+Olaf combines the readings with the weather forecast and decides when to water: it skips a cycle if rain is coming, waters earlier on a hot day, and tells you on Telegram when the soil stays dry or the battery runs low.
+
+> **You:** How are the peppers?
+>
+> **Olaf:** Soil moisture 31%, 24 °C, battery 3.9 V and charging. Rain expected tonight, so I skipped this evening's watering.
+
 ## Where it is going
 
 Olaf is built to grow into the assistant of the whole house. Planned directions:

@@ -6,6 +6,8 @@ Olaf turns [Claude Code](https://claude.com/claude-code) into an always-on **per
 
 It runs as a user-level service on Linux, macOS or Windows. You send it tasks in a Telegram chat, by text or from your phone wherever you are; it carries them out and reports back.
 
+> **Warning:** Olaf executes real commands on the host and, in the default configuration, does so without asking for permission each time. Read [docs/security.md](docs/security.md) before leaving it unattended.
+
 ## Not just a sysadmin: a personal assistant
 
 Olaf has two jobs.
@@ -22,9 +24,37 @@ Olaf has two jobs.
 
 Anything you can describe in a sentence and that a computer with a browser can do is a candidate. You add a new skill by writing a rule in plain English in its `CLAUDE.md`.
 
-### Example: watering chili peppers
+## Examples
 
-An integration in progress shows where the assistant meets the physical world. In the garden, a Raspberry Pi Pico W runs on a solar panel and a battery. It reads soil moisture sensors, a thermometer and the panel and battery voltages, and drives a latching solenoid valve on the irrigation line. It sends its telemetry over Wi-Fi to Olaf.
+From what works right after installation, to the optional browser, to hardware.
+
+### 1. Looking after the computer
+
+The animation at the top shows the basic job. You ask how much disk space is left and get the answer. You ask to delete the backups older than 30 days: these are files Olaf did not create, so it stops, tells you what it is about to delete and waits for your OK. After the deletion it confirms and records everything in the day's journal.
+
+### 2. Website statistics, through the browser
+
+You run a small website and want to know how it is doing, without opening a laptop. Once, on Olaf's computer, you sign in to the site's analytics dashboard in Chrome. From then on, from your phone:
+
+> **You:** How many real visitors did the site have this week, and which pages did they read?
+>
+> **Olaf:** 14 visits in 7 days, 3 of them yesterday. Most read: the home page and two articles. Almost all other traffic was bots.
+
+Olaf opens the dashboard in Chrome, reads the figures and replies in the chat.
+
+### 3. Managing an X account, through the browser
+
+You are signed in to your X account in Chrome on Olaf's computer. From your phone you ask what is new; Olaf reads the notifications, drafts a reply without sending it, and posts it only after your OK.
+
+![Olaf managing an X account: the request on Telegram, the reply drafted in Chrome, the confirmation and the journal entry](docs/images/x-account.gif)
+
+In the same way you can ask Olaf to draft a post from a few notes, collect the questions people ask under your posts, or check how your last posts performed. Olaf only reads on its own: every post, reply or message goes out only after you have seen it and said OK. Follow X's rules on automated accounts.
+
+The same works for any website you use through a browser: checking an order, reading a report, filling in a form for you to review. Olaf never types your passwords: you do the logins yourself, and actions such as sending, buying or publishing still require your confirmation. Setup and rules: [docs/usage.md](docs/usage.md#10-browser-use-optional); risks: [docs/security.md](docs/security.md).
+
+### 4. Watering chili peppers: sensors, weather and a valve (in progress)
+
+Here the assistant meets the physical world. In the garden, a Raspberry Pi Pico W runs on a solar panel and a battery. It reads soil moisture sensors, a thermometer and the panel and battery voltages, and drives a latching solenoid valve on the irrigation line. It sends its telemetry over Wi-Fi to Olaf.
 
 Olaf combines the readings with the weather forecast and decides when to water: it skips a cycle if rain is coming, waters earlier on a hot day, and tells you on Telegram when the soil stays dry or the battery runs low.
 
@@ -44,8 +74,6 @@ Olaf is built to grow into the assistant of the whole house. Planned directions:
 
 These are directions, not features of the current release. Contributions and ideas are welcome.
 
-> **Warning:** Olaf executes real commands on the host and, in the default configuration, does so without asking for permission each time. Read [docs/security.md](docs/security.md) before leaving it unattended.
-
 ## Features
 
 - **Telegram interface.** Tasks arrive from a Telegram bot you own; replies go to the same chat. Only accounts you have paired can talk to it.
@@ -56,26 +84,6 @@ These are directions, not features of the current release. Contributions and ide
 - **Supervised session.** The session starts at boot or login and is restarted automatically if it exits.
 - **Remote access (optional).** With Tailscale you can reach Olaf's computer from anywhere, for example to restart Olaf when it does not reply on Telegram or to sign in to a website in its browser. See [docs/remote-access.md](docs/remote-access.md).
 - **Browser (optional).** With the Claude in Chrome extension, Olaf can use the Chrome browser on its own computer, with the websites you are signed in to there.
-
-### Example: Olaf with Claude in Chrome
-
-You run a small website and want to know how it is doing, without opening a laptop. Once, on Olaf's computer, you sign in to the site's analytics dashboard in Chrome. From then on, from your phone:
-
-> **You:** How many real visitors did the site have this week, and which pages did they read?
->
-> **Olaf:** 14 visits in 7 days, 3 of them yesterday. Most read: the home page and two articles. Almost all other traffic was bots.
-
-Olaf opens the dashboard in Chrome, reads the figures and replies in the chat.
-
-### Example: managing an X account
-
-You are signed in to your X account in Chrome on Olaf's computer. From your phone you ask what is new; Olaf reads the notifications, drafts a reply without sending it, and posts it only after your OK.
-
-![Olaf managing an X account: the request on Telegram, the reply drafted in Chrome, the confirmation and the journal entry](docs/images/x-account.gif)
-
-In the same way you can ask Olaf to draft a post from a few notes, collect the questions people ask under your posts, or check how your last posts performed. Olaf only reads on its own: every post, reply or message goes out only after you have seen it and said OK. Follow X's rules on automated accounts.
-
-The same works for any website you use through a browser: checking an order, reading a report, filling in a form for you to review. Olaf never types your passwords: you do the logins yourself, and actions such as sending, buying or publishing still require your confirmation. Setup and rules: [docs/usage.md](docs/usage.md#10-browser-use-optional); risks: [docs/security.md](docs/security.md).
 
 ## Requirements
 

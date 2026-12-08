@@ -6,6 +6,8 @@
 #   olaf schedule [list|show|add|on|off|run|remove|help]
 #   olaf send TEXT... | olaf send -
 #   olaf dashboard [status|on|off|restart|password]
+#   olaf service [list|status|on|off|restart|settings|set|log|help]
+#   olaf NAME ARGS...        the command of the service NAME, when it has one
 #
 # One more command, "console-input", is not for people: it is the helper process that
 # "olaf send" starts to type into the session window (see Common.ps1).
@@ -85,6 +87,7 @@ function Show-Help {
     Write-Host '  dashboard on|off    start and enable the web dashboard, or stop and disable it'
     Write-Host '  dashboard restart   restart the web dashboard'
     Write-Host '  dashboard password  set the password of the web dashboard'
+    Write-Host "  service             list the services (`"$id service help`" for the other commands)"
     Write-Host '  help                show this list'
     Write-Host ''
     Write-Host "Working folder: $dir"
@@ -182,6 +185,14 @@ function Show-Status {
         'running' { Write-Row 'Dashboard:' "on - $(Get-OlafDashboardUrl $dashboard.Address $dashboard.Port)" }
         'stopped' { Write-Row 'Dashboard:' 'on, but not running (see log\dashboard.log)' }
         default { Write-Row 'Dashboard:' 'off' }
+    }
+
+    # One row for each service that is on.
+    foreach ($name in @(Get-OlafServiceCandidates $dir)) {
+        switch (Get-OlafServiceState $dir $id $name) {
+            'running' { Write-Row "Service ${name}:" 'on, running' }
+            'stopped' { Write-Row "Service ${name}:" "on, but not running (see log\service-$name.log)" }
+        }
     }
 }
 
@@ -723,6 +734,237 @@ function Invoke-Dashboard {
     return 1
 }
 
+# ----- Services ----------------------------------------------------------------------
+#
+# What touches Windows (the scheduled task of a service, its launcher) is done here; the
+# rest is script\services\lib\cli.js.
+
+# What the service commands need. Prints what is missing; returns $true if everything
+# is there.
+function Test-ServiceReady {
+    if ($null -eq (Find-OlafExecutable 'bun')) {
+        Write-Host 'Error: Bun not found (required by the services). Install it (see the installation guide) and retry.'
+        return $false
+    }
+    $cli = Get-OlafServiceCli $dir
+    if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+        Write-Host "Error: $cli not found: run install.ps1 again."
+        return $false
+    }
+    return $true
+}
+
+# Runs script\services\lib\cli.js in this window. The arguments are passed on as they
+# are; returns its exit code.
+function Invoke-ServiceCli {
+    param([string[]]$Arguments)
+    if (-not (Test-ServiceReady)) { return 1 }
+    try {
+        return (Invoke-OlafProgram -File (Find-OlafExecutable 'bun') -Arguments (@((Get-OlafServiceCli $dir)) + $Arguments))
+    } catch {
+        Write-Host "Error: cannot run the services command: $($_.Exception.Message)"
+        return 1
+    }
+}
+
+function Write-NoService {
+    param([string]$Name)
+    Write-Host "Error: there is no service `"$Name`". List the services with: $id service"
+}
+
+# The state of a service in two words: on|off, running|stopped.
+function Get-ServiceWords {
+    param([string]$Name)
+    switch (Get-OlafServiceState $dir $id $Name) {
+        'running' { return @('on', 'running') }
+        'stopped' { return @('on', 'stopped') }
+    }
+    return @('off', 'stopped')
+}
+
+function Show-ServiceList {
+    $states = @()
+    foreach ($name in @(Get-OlafServiceNames $dir)) {
+        $state = @(Get-ServiceWords $name)
+        $states += ($name + ':' + $state[0] + ':' + $state[1])
+    }
+    $arguments = @('list')
+    if ($states.Count -gt 0) { $arguments += ($states -join ',') }
+    return (Invoke-ServiceCli $arguments)
+}
+
+# The list for programs (the web dashboard): one line "NAME on|off running|stopped"
+# for each installed service, nothing else.
+function Show-ServiceMachineList {
+    $lines = @()
+    foreach ($name in @(Get-OlafServiceNames $dir)) {
+        $state = @(Get-ServiceWords $name)
+        $lines += ($name + ' ' + $state[0] + ' ' + $state[1])
+    }
+    if ($lines.Count -gt 0) { Write-OlafUtf8Lines $lines }
+    return 0
+}
+
+function Show-ServiceStatus {
+    param([string]$Name)
+    if ($Name -eq '') { return (Invoke-ServiceCli @('status')) }
+    $state = @(Get-ServiceWords $Name)
+    return (Invoke-ServiceCli @('status', $Name, $state[0], $state[1]))
+}
+
+# Registers the task of a service (same privileges as the session task), starts its
+# launcher and waits until the service says that it is ready. Returns $true if it is
+# running.
+function Start-ServiceTask {
+    param([string]$Name)
+    $taskName = Get-OlafServiceTaskName $id $Name
+    $session = Get-OlafTask $id
+    $elevated = ($null -ne $session -and $session.Elevated)
+    $taskError = Register-OlafServiceTask -Id $id -Dir $dir -Name $Name -Elevated:$elevated
+    if ($null -ne $taskError) {
+        Write-Host "Error: cannot register the scheduled task `"$taskName`": $taskError"
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        # No task: what "prepare" added for Olaf is taken away again, so that the
+        # service is off in every respect.
+        if ($null -eq (Get-OlafTask $taskName)) {
+            $null = Invoke-OlafServiceCli -Bun (Find-OlafExecutable 'bun') -Dir $dir -Arguments @('release', $Name)
+        }
+        return $false
+    }
+    $log = Get-OlafServiceLog $dir $Name
+    $linesBefore = Get-OlafLineCount $log
+    $since = Get-Date
+    $startError = Start-OlafServiceLauncher -Dir $dir -Id $id -Name $Name -NoFallback:(Test-NeedsAdmin)
+    if ($null -ne $startError) {
+        Write-Host "Error: $startError"
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        return $false
+    }
+    if (Wait-OlafService -Dir $dir -Name $Name -Since $since -SkipLines $linesBefore) { return $true }
+    # The task stays: the cause is usually a setting to fix, then "service restart".
+    Write-Host "Error: the service `"$Name`" did not start. Last lines of log\service-$Name.log:"
+    foreach ($r in (Get-OlafLastLines $log 10)) { Write-Host $r }
+    return $false
+}
+
+function Invoke-ServiceOn {
+    param([string]$Name)
+    if ($Name -eq '') {
+        Write-Host "Error: use: $id service on NAME"
+        return 1
+    }
+    if (-not (Test-ServiceReady)) { return 1 }
+    if (-not (Test-OlafServiceInstalled $dir $Name)) {
+        Write-NoService $Name
+        return 1
+    }
+    if ((Get-OlafServiceState $dir $id $Name) -eq 'running') {
+        Write-Host "The service `"$Name`" is already on."
+        return 0
+    }
+    if ((Invoke-ServiceCli @('prepare', $Name)) -ne 0) { return 1 }
+    if (-not (Start-ServiceTask $Name)) { return 1 }
+    Write-Host "The service `"$Name`" is on."
+    return 0
+}
+
+function Invoke-ServiceOff {
+    param([string]$Name)
+    if ($Name -eq '') {
+        Write-Host "Error: use: $id service off NAME"
+        return 1
+    }
+    $taskName = Get-OlafServiceTaskName $id $Name
+    # A service whose files are gone can still be turned off, as long as its task is there.
+    $registered = ((Test-OlafServiceName $Name) -and $null -ne (Get-OlafTask $taskName))
+    if (-not $registered -and -not (Test-OlafServiceInstalled $dir $Name)) {
+        Write-NoService $Name
+        return 1
+    }
+    # A task that runs as administrator cannot be removed from this window: the
+    # service is left as it is rather than stopped and still registered.
+    if ($registered -and (Get-OlafTask $taskName).Elevated -and -not (Test-OlafAdmin)) {
+        Write-Host "Error: the service `"$Name`" was not turned off."
+        Write-Host $AdminMessage
+        return 1
+    }
+    if (-not (Stop-OlafServiceLauncher $dir $id $Name)) {
+        Write-Host "Error: the service `"$Name`" was not turned off."
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        return 1
+    }
+    try {
+        $null = Unregister-OlafTask $taskName
+    } catch {
+        Write-Host "Error: cannot remove the scheduled task `"$taskName`": $($_.Exception.Message)"
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        return 1
+    }
+    # What "on" added for Olaf is taken away: the skill, the scheduled activities.
+    $code = 0
+    if ((Invoke-ServiceCli @('release', $Name)) -ne 0) { $code = 1 }
+    Write-Host "The service `"$Name`" is off."
+    return $code
+}
+
+function Invoke-ServiceRestart {
+    param([string]$Name)
+    if ($Name -eq '') {
+        Write-Host "Error: use: $id service restart NAME"
+        return 1
+    }
+    if (-not (Test-ServiceReady)) { return 1 }
+    if (-not (Test-OlafServiceInstalled $dir $Name)) {
+        Write-NoService $Name
+        return 1
+    }
+    if ((Get-OlafServiceState $dir $id $Name) -eq 'off') {
+        Write-Host "Error: the service `"$Name`" is off. Turn it on with: $id service on $Name"
+        return 1
+    }
+    if ((Invoke-ServiceCli @('prepare', $Name)) -ne 0) { return 1 }
+    if (-not (Start-ServiceTask $Name)) { return 1 }
+    Write-Host "The service `"$Name`" was restarted."
+    return 0
+}
+
+# "olaf service ...". The name of the service is accepted in any case; the words after
+# it ("service set NAME KEY VALUE...") are passed on as they were given.
+function Invoke-Service {
+    param([string[]]$Words)
+    $action = ''
+    if ($Words.Count -ge 1) { $action = $Words[0].Trim().ToLowerInvariant() }
+    $name = ''
+    # The name when one was given, and the words after it: what goes on to cli.js.
+    $given = @()
+    if ($Words.Count -ge 2) {
+        $name = $Words[1].Trim().ToLowerInvariant()
+        $given += $name
+    }
+    for ($i = 2; $i -lt $Words.Count; $i++) { $given += $Words[$i] }
+    switch ($action) {
+        '' { return (Show-ServiceList) }
+        'list' {
+            if ($name -eq '') { return (Show-ServiceList) }
+            if ($name -eq '--machine') { return (Show-ServiceMachineList) }
+            Write-Host "Error: unknown option for service list: $($Words[1])"
+            return 1
+        }
+        'status' { return (Show-ServiceStatus $name) }
+        'on' { return (Invoke-ServiceOn $name) }
+        'off' { return (Invoke-ServiceOff $name) }
+        'restart' { return (Invoke-ServiceRestart $name) }
+        'settings' { return (Invoke-ServiceCli (@('settings') + $given)) }
+        'set' { return (Invoke-ServiceCli (@('set') + $given)) }
+        'log' { return (Invoke-ServiceCli (@('log') + $given)) }
+        'help' { return (Invoke-ServiceCli @('help')) }
+        '-h' { return (Invoke-ServiceCli @('help')) }
+        '--help' { return (Invoke-ServiceCli @('help')) }
+    }
+    Write-Host "Error: use: $id service [list|status|on|off|restart|settings|set|log|help]"
+    return 1
+}
+
 # ----- Scheduled activities and messages for the session ---------------------------
 
 # "olaf schedule ...": the command itself is script\scheduler\cli.js. The arguments
@@ -842,8 +1084,15 @@ switch (Get-OlafCommand $arguments) {
     'send' { $code = Invoke-Send $words }
     'console-input' { Invoke-OlafConsoleInput $option }
     'dashboard' { $code = Invoke-Dashboard $option }
+    'service' { $code = Invoke-Service $words }
     'help' { Show-Help }
     default {
+        # The name of an installed service: its own command, with the words after it.
+        $first = ([string]$arguments[0]).Trim().ToLowerInvariant()
+        if (Test-OlafServiceInstalled $dir $first) {
+            $code = Invoke-ServiceCli (@('run', $first) + $words)
+            break
+        }
         Write-Host "Unknown command: $($arguments[0])"
         Write-Host ''
         Show-Help

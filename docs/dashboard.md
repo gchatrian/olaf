@@ -1,6 +1,6 @@
 # The web dashboard
 
-The dashboard is a web page, served by Olaf's computer, that shows the state of an Olaf installation and lets you operate it from a browser: start, stop and restart the assistant, turn autostart and the nightly job on and off, schedule activities, change the settings, edit the rules, and read the journal and the logs.
+The dashboard is a web page, served by Olaf's computer, that shows the state of an Olaf installation and lets you operate it from a browser: start, stop and restart the assistant, turn autostart and the nightly job on and off, schedule activities, turn the services on and off and configure them, change the settings, edit the rules, and read the journal and the logs.
 
 It is optional and it is off after installation. It works the same way on Linux, macOS and Windows. Everything it does can also be done in a terminal with the `olaf` command and a text editor; the dashboard adds a second way to do it, not new capabilities.
 
@@ -24,16 +24,17 @@ It is optional and it is off after installation. It works the same way on Linux,
 
 ## 1. What the dashboard does
 
-The page has six sections.
+The page has seven sections.
 
 | Section | What it shows | What you can do there |
 |---|---|---|
 | **Overview** | The state of the assistant, of the nightly job, of the Telegram connection, of the Claude login and of the dashboard itself. | Start, stop and restart the assistant. Turn autostart on and off. Turn the nightly job on and off, and run it immediately. |
 | **Schedule** | The scheduled activities: the requests Olaf receives at a set time. | Create, edit and delete activities, turn each one on and off, and deliver one to Olaf immediately. |
+| **Services** | The services, the optional additions to Olaf, with their state. | Turn each service on and off, restart it, change its settings, and open its page. |
 | **Settings** | The settings in `olaf.conf`. | Change the model, the reasoning effort, the permissions, browser use, the number of days of journal in the compact memory, and the time of the nightly job. |
 | **Rules** | The rules of the assistant (`CLAUDE.md`) and the instructions for the nightly summary (`script/compaction-prompt.md`). | Edit and save both documents. |
 | **Journal** | The daily journal files and the compact memory. | Read them. They cannot be changed from the dashboard. |
-| **Logs** | The service log, the nightly log, the log of the scheduled activities and the log of the dashboard. | Read them, with an optional automatic refresh. |
+| **Logs** | The service log, the nightly log, the log of the scheduled activities, the log of the dashboard and the log of each service. | Read them, with an optional automatic refresh. |
 
 ### What stays in the terminal
 
@@ -48,6 +49,7 @@ The following cannot be done from the dashboard. They are done in a terminal on 
 | Renewing the Claude login | `claude auth login` (section 8 of [Using Olaf](usage.md)). The dashboard shows when the login ends. |
 | Looking at Olaf's session, or answering a question that is waiting in it | `olaf show` (section 4 of [Using Olaf](usage.md)). |
 | Updating or uninstalling Olaf | The installer and the uninstaller (sections 11 and 13 of [Using Olaf](usage.md)). |
+| Adding a service to Olaf, or removing one | Services are part of Olaf's files and are copied by the installer (section 15 of [Services](services.md)). The dashboard turns on and off the services that are installed. |
 
 The reason is the same for all of them. These operations decide who can reach the computer, with which credentials, and which program is run on it. They are reserved to a person who already has a terminal on Olaf's computer, so that someone who obtained the dashboard password cannot use the dashboard to widen that access, to take over the bot, or to lock you out. No credential is ever displayed by the dashboard or typed into it, other than the dashboard's own password at sign-in.
 
@@ -55,7 +57,7 @@ The reason is the same for all of them. These operations decide who can reach th
 
 The dashboard is a small web server stored in Olaf's folder (`script/dashboard/`). It runs as a service of your user, next to Olaf's session and independently of it: it keeps working while Olaf is stopped, which is what allows you to start Olaf again from the page. It is run by Bun, the JavaScript runtime that Olaf already requires for the Telegram plugin; nothing else has to be installed.
 
-Every operation on the services is performed by running the same `olaf` command you would type in a terminal (`olaf restart`, `olaf nightly off`, and so on), and the page shows the output of that command. Settings, rules and scheduled activities are saved to the same files a text editor would change.
+Every operation is performed by running the same `olaf` command you would type in a terminal (`olaf restart`, `olaf nightly off`, `olaf service on gairdener`, and so on), and the page shows the output of that command. Settings, rules, scheduled activities and the settings of the services are saved to the same files a text editor would change. The page of a service is made of files of that service; what it shows and does is asked of the process of the service, which answers on Olaf's computer only, with the dashboard in between.
 
 The server answers on the address `127.0.0.1`, port `8484`, unless you change them. `127.0.0.1` is the address by which a computer refers to itself: with this setting the page can be opened only in a browser that runs on Olaf's computer. The connection is plain HTTP, without encryption. [Section 4](#4-open-the-dashboard-from-another-device) explains what this means when the dashboard is opened from another device.
 
@@ -359,9 +361,9 @@ To return to the initial setting, set `DASHBOARD_ADDRESS=127.0.0.1` and run `ola
 ### 5.1 Elements common to all sections
 
 - **Top bar.** The name `Olaf`, the technical name of the installation, a label with the state of the assistant (**Running**, **Stopped**, **Failed**, **Starting**, **Stopping** or **Unknown**), and the **Sign out** button.
-- **Section tabs.** **Overview**, **Schedule**, **Settings**, **Rules**, **Journal**, **Logs**.
+- **Section tabs.** **Overview**, **Schedule**, **Services**, **Settings**, **Rules**, **Journal**, **Logs**.
 - **Automatic refresh.** The state is read again every 5 seconds while the page is visible. The last line of the page reads `Updated at <date and time> (clock of Olaf's computer)`. All dates and times in the dashboard are those of Olaf's computer, not of the device you are using.
-- **Operation panel.** When you select a button or a switch that acts on a service, a panel appears above the section. It shows the command being run (for example `olaf restart`), the output of the command exactly as a terminal would show it, and its outcome: **Running…**, then **Done** or **Failed (exit code *n*)**. **Hide** closes the panel; the operation is not affected. Operations run one at a time: while one is running, the buttons and switches are disabled.
+- **Operation panel.** When you select a button or a switch that runs an `olaf` command, a panel appears above the section. It shows the command being run (for example `olaf restart`), the output of the command exactly as a terminal would show it, and its outcome: **Running…**, then **Done** or **Failed (exit code *n*)**. **Hide** closes the panel; the operation is not affected. Operations run one at a time: while one is running, the buttons and switches are disabled.
 - **Restart notice.** When the rules or the settings were changed after the assistant started, a notice at the top says so and offers the **Restart now** button. See [section 6](#6-when-a-change-takes-effect).
 - **Confirmations.** Before an operation that interrupts or disables something, the browser asks for confirmation. Selecting **Cancel** leaves everything as it is.
 
@@ -471,11 +473,77 @@ Under the fields of **When**, one line repeats the choice in words and lists the
 - *`Another operation is still running. Wait for it to finish.`* **Run now** was selected while another operation was in progress. Wait for the operation panel to show **Done** or **Failed**, then repeat.
 - *`The scheduler files are missing from the script folder: run the installer again.`* The installation is incomplete: run the installer again (section 11 of [Using Olaf](usage.md)).
 
-Every change made here is recorded in the dashboard log with the address it came from: see section 5.7.
+Every change made here is recorded in the dashboard log with the address it came from: see section 5.8.
 
 > **Note:** An activity created here is a request that Olaf will carry out with nobody watching, and **Run now** gives Olaf a request at once. Section 9 of [Scheduled activities](scheduling.md) describes how to word a request; [Security](security.md) describes what this means for whoever can sign in.
 
-### 5.4 Settings
+### 5.4 Services
+
+The section manages the services: optional additions to Olaf, each with a process of its own, its own settings and, for some, its own page. What a service is, what turning it on does and how it reaches Olaf are described in [Services](services.md); what each service does is described in its own guide. This section describes the page.
+
+![The Services section of the dashboard: the card of the Gairdener service, turned on and running, with its buttons, and below it the form of its settings](images/dashboard-services.png)
+
+**The list.** Each service is a card. With no service among Olaf's files, the list reads `No service is installed.`
+
+| Element | Meaning |
+|---|---|
+| Name and ID | The name of the service and, next to it, its ID: the name used by the `olaf service` command. |
+| Labels | **On** or **Off**. For a service that is on, also **Running** or **Not running**. |
+| Description | What the service does. |
+| `It is on, but its process is not running: its log (log/service-<id>.log) says why.` | The service is on and its process could not start, or stopped. Select **Log**, then see section 17 of [Troubleshooting](troubleshooting.md). |
+| `The service does not start until this setting is corrected:` followed by the name of a setting (or `these settings are corrected:` followed by several) | A value in the settings file of the service is not accepted. Select **Settings** and correct it. |
+| The switch **On** / **Off** | Turning it on runs `olaf service on <id>`: the service is prepared and started, and from then on it starts by itself at boot (Linux) or at login (macOS and Windows). Turning it off runs `olaf service off <id>`, after the confirmation `Turn off "<name>"? It stops now and stays off until it is turned on again. Olaf no longer follows its rules and its scheduled activities are disabled. Its settings and its data are kept.` |
+| **Restart** | For a service that is on. Runs `olaf service restart <id>`, after the confirmation `Restart "<name>"? What it is doing is interrupted.` |
+| **Open** | For a service that is on and has a page. Opens the page of the service: see below. |
+| **Settings** | For a service that has settings. Opens the form below the list. |
+| **Log** | Opens the **Logs** section on the log of the service. |
+| `Version` | The version of the service. |
+
+The switch and **Restart** use the operation panel, which shows the output of the command: the same lines a terminal would show, described in sections 4, 5 and 7 of [Services](services.md). When the command fails, the panel ends with **Failed** and the reason is in that output.
+
+The list is read again when the section is opened and every few seconds while it stays open: a service turned on or off from a terminal appears by itself. If the state cannot be read, a notice that begins with `The state of the services could not be read:` shows the answer of the `olaf` command.
+
+**The settings form.** **Settings** opens the form `Settings of "<name>"`, with the path of the file it writes, `services/<id>/settings.conf`. The form has one field for each setting of the service, with its name, its unit and its explanation; the settings themselves are described in the guide of the service.
+
+| Kind of field | In the form |
+|---|---|
+| A text, an address | A text field. |
+| A number, a port | A number field. The line under it gives the accepted range, for example `From 1 to 90.` |
+| A choice | A drop-down list of the accepted values. |
+| Yes or no | A switch. |
+| A time | A time field, on the 24-hour clock. |
+| A secret, such as a password | A password field that is always empty: the stored value is never sent to the page. `(set: leave empty to keep it)` in the field means that a value is stored, and an empty field leaves it as it is; `(not set)` means that there is none. To replace the value, type the new one. For a secret that is optional, the box **Remove the stored value** deletes it at the next **Save**. |
+
+A field whose explanation ends with `It can be left empty.` or `It is optional.` may be left without a value; every other field requires one.
+
+**Save** checks every value and writes the file. **Discard changes** puts back the values currently in the file. **Close** closes the form; with changes that were not saved, **Close** and **Settings** on another service first ask `Discard the changes you have not saved?`
+
+After **Save**, one of these messages appears:
+
+| Message | Meaning |
+|---|---|
+| `Saved. The service uses the new settings after a restart.`, with the button **Restart now** | The file was written and the service is on. A service reads its settings when it starts: select **Restart now**, which restarts the service after the usual confirmation, or restart it later. |
+| `Saved.` | The file was written and the service is off: it uses the new settings when it is turned on. |
+| `Nothing to save: the settings are unchanged.` | The form contains the same values as the file. |
+| `Nothing was saved: correct the values that are not valid.` | At least one value was refused, and the file was not changed. The reason is written under each field concerned, for example `It must be a whole number between 1 and 90.` or `A value is required.` Correct the fields and save again. |
+| `The settings of "<name>" were changed in the meantime, by Olaf or from a terminal. Reload them, then make your change again.` | The file is no longer the one the form was opened with. Select **Discard changes**, which reads the file again, and repeat the change. |
+
+Only the lines of the changed settings are rewritten; the comments and every other line of the file are left as they are. No previous version of the file is kept.
+
+**The page of a service.** **Open** leads to the page that the service provides, at the address of the dashboard followed by `/services/<id>/`, for example `http://127.0.0.1:8484/services/gairdener/`. The page belongs to the service and is described in its guide. It is available to signed-in browsers only: without a session, the address leads to the sign-in page. It works while the service is running; when the service is off or not running, the page cannot obtain its data and shows `The service is not running.`
+
+**If it fails:**
+
+- *`Another operation is still running. Wait for it to finish.`* The switch or **Restart** was selected while another operation was in progress. Wait for the operation panel to show **Done** or **Failed**, then repeat.
+- *`There is no service "<id>". Reload the list.`* The service is no longer among Olaf's files. Reload the page.
+- *`The files of the services are missing from the script folder: run the installer again.`* The installation is incomplete: run the installer again (section 11 of [Using Olaf](usage.md)).
+- *The operation panel ends with **Failed**.* The output in the panel gives the reason; the messages of `olaf service on` are listed in section 4 of [Services](services.md).
+
+Turning a service on, off or restarting it, and every change to its settings, are recorded in the dashboard log with the address they came from: see section 5.8.
+
+> **Note:** A service that is on runs unattended and reports to Olaf, and its page can act on what the service controls. [Security](security.md) describes what this means for whoever can sign in.
+
+### 5.5 Settings
 
 The form shows the settings stored in `olaf.conf`. Change one or more fields, then select **Save**. **Discard changes** puts back the values currently in the file.
 
@@ -503,7 +571,7 @@ Only the lines of the changed settings are rewritten; the comments and every oth
 
 The card **Fixed by the installation** displays the technical name (`ID`), the Claude Code command (`CLAUDE_COMMAND`) and the working folder. They cannot be changed from the dashboard.
 
-### 5.5 Rules
+### 5.6 Rules
 
 The section edits two documents. Select the document in the drop-down list at the top of the section.
 
@@ -532,7 +600,7 @@ Before each change, the previous version is copied to `log/CLAUDE.previous.md` o
 
 > **Note:** The rules are the instructions the assistant obeys. Changing them changes what Olaf does on the computer, including which operations require your confirmation. Reread the whole text before saving.
 
-### 5.6 Journal
+### 5.7 Journal
 
 The drop-down list contains **Compact memory (journal/recent.md)** and one entry for each day of journal, **Journal of *date***, the most recent first. Select an entry to read it. **Newer** and **Older** move from one day to the next; **Refresh** reads the list and the document again.
 
@@ -540,7 +608,7 @@ The line above the text gives the date and time of the last modification. For th
 
 The section is read-only. The journal is written only by Olaf, and the compact memory only by the nightly job (section 5 of [Using Olaf](usage.md)).
 
-### 5.7 Logs
+### 5.8 Logs
 
 Select the log and the number of lines in the two drop-down lists.
 
@@ -549,7 +617,8 @@ Select the log and the number of lines in the two drop-down lists.
 | **Service** | `log/service.log` | Every start and exit of Claude. |
 | **Nightly job** | `log/nightly.log` | The runs of the nightly job. |
 | **Scheduled activities** | `log/schedule.log` | What the scheduler did: every delivery, every missed run, every file that is not valid. Its lines are described in section 11 of [Scheduled activities](scheduling.md). |
-| **Dashboard** | `log/dashboard.log` | The activity of the dashboard: starts and stops, every sign-in and every failed sign-in with the address it came from, every operation run from the page, and every change to the settings, the rules, the instructions or the scheduled activities. |
+| **Dashboard** | `log/dashboard.log` | The activity of the dashboard: starts and stops, every sign-in and every failed sign-in with the address it came from, every operation run from the page, and every change to the settings, the rules, the instructions, the scheduled activities or the settings of a service. |
+| ***name* service**, one entry for each installed service | `log/service-<id>.log` | What the process of the service recorded: its starts and stops, the reason when it could not start, the events delivered to Olaf. The lines common to all services are described in section 7 of [Services](services.md), the others in the guide of the service. |
 
 **Refresh** reads the log again. With **Refresh every 5 seconds** selected, the log is read again automatically while the section is open. How to read the first two logs is described in [Troubleshooting](troubleshooting.md).
 
@@ -564,6 +633,10 @@ The lines of the dashboard log have this form:
 2027-03-14 09:46:20  dashboard: nightly summary instructions (script/compaction-prompt.md) changed from 127.0.0.1
 2027-03-14 09:50:02  dashboard: scheduled activity "morning-report" created from 127.0.0.1: 0 8 * * *
 2027-03-14 09:50:40  dashboard: running "olaf schedule run morning-report" (requested from 127.0.0.1)
+2027-03-14 09:52:10  dashboard: running "olaf service on gairdener" (requested from 127.0.0.1)
+2027-03-14 09:52:14  dashboard: "olaf service on gairdener" finished with exit code 0
+2027-03-14 09:52:14  dashboard: service "gairdener" turned on from 127.0.0.1
+2027-03-14 09:53:30  dashboard: service "gairdener" settings changed from 127.0.0.1
 ```
 
 A line that contains `failed sign-in from` records a wrong password. Such lines from an address you do not recognize mean that someone else is trying to get in: see the incident response in [Security](security.md).
@@ -579,6 +652,8 @@ A line that contains `failed sign-in from` records a wrong password. Such lines 
 | **Time of the nightly job** | Immediately. When the nightly job is on, the dashboard runs `olaf nightly on` as soon as the setting is saved, and the operation panel shows `Nightly job enabled: every day at <time>.` When the nightly job is off, the new time is saved and is used when the job is turned on again. |
 | The switches **Start at boot** (or **Start at login**) and **Run every night** | Immediately. |
 | A scheduled activity that was created, edited, deleted or switched on or off | Within 15 seconds, at the next check of the scheduler. No restart is needed. |
+| The switch of a service, and its **Restart** button | Immediately. Olaf does not have to be restarted. |
+| The settings of a service | At the next restart of that service: **Restart now** in the notice of the form, or **Restart** on its card. The assistant does not have to be restarted. |
 | The address and the port of the dashboard (changed in a terminal) | After `olaf dashboard restart`. |
 
 **The restart notice.** When a change that requires a restart was made after the assistant started, this notice appears at the top of every section:
@@ -587,7 +662,7 @@ A line that contains `failed sign-in from` records a wrong password. Such lines 
 The settings were changed after the assistant started: the change takes effect at the next restart.
 ```
 
-The notice begins with `The rules were` or `The rules and the settings were` according to what changed. It is displayed for settings saved from the dashboard, and for `CLAUDE.md` also when the file was changed in a terminal or by Olaf itself. **Restart now** runs `olaf restart` after the usual confirmation; a task in progress is interrupted, so choose a moment in which Olaf is idle. The nightly job restarts the assistant in any case, so a change that can wait is applied by the following morning.
+The notice begins with `The rules were` or `The rules and the settings were` according to what changed. It concerns the settings in `olaf.conf`, not those of the services. It is displayed for settings saved from the dashboard, and for `CLAUDE.md` also when the file was changed in a terminal or by Olaf itself. **Restart now** runs `olaf restart` after the usual confirmation; a task in progress is interrupted, so choose a moment in which Olaf is idle. The nightly job restarts the assistant in any case, so a change that can wait is applied by the following morning.
 
 ## 7. Password, address, port, turning it off
 
@@ -696,6 +771,10 @@ The command `olaf status` also reports the dashboard, in its last row: `Dashboar
 
 `olaf compact` runs the job immediately, also while the nightly job is off. While it is off, `olaf status` reports `Next nightly job: disabled (enable with: olaf nightly on)`.
 
+### `olaf service`
+
+The **Services** section runs three commands: `olaf service on <name>`, `olaf service off <name>` and `olaf service restart <name>`. They are described, with the other `olaf service` commands and their messages, in section 12 of [Services](services.md). The settings form writes the same file as `olaf service set`, with the same checks.
+
 ## 9. Files
 
 All paths are relative to Olaf's folder.
@@ -708,10 +787,12 @@ All paths are relative to Olaf's folder.
 | `log/olaf.previous.conf` | The version of `olaf.conf` that preceded the last change saved from the dashboard. |
 | `log/CLAUDE.previous.md` | The version of `CLAUDE.md` that preceded the last change saved from the dashboard. |
 | `log/compaction-prompt.previous.md` | The version of `script/compaction-prompt.md` that preceded the last change saved from the dashboard. |
+| `services/<name>/settings.conf` | The settings of a service, written by the **Services** section and by the `olaf service set` command. See section 6 of [Services](services.md). No previous version of this file is kept. |
 | `schedule/` | The scheduled activities, one file each, written by the **Schedule** section and by the `olaf schedule` command. See section 7 of [Scheduled activities](scheduling.md). No previous version of these files is kept. |
-| `script/dashboard/` | The web server and the page. Replaced at every update of Olaf. It uses the files in `script/scheduler/` to read and write the scheduled activities. |
+| `script/dashboard/` | The web server and the page. Replaced at every update of Olaf. It uses the files in `script/scheduler/` to read and write the scheduled activities, and those in `script/services/lib/` to read and write the settings of the services and to reach their processes. |
+| `script/services/<name>/public/` | The page of a service, served by the dashboard at `/services/<name>/`. |
 | `script/dashboard.sh` (Linux and macOS), `script\dashboard.ps1` (Windows) | The script that starts the web server. |
-| `script/templates/` (Linux and macOS) | The service definitions from which `olaf dashboard on`, `olaf nightly on` and `olaf autostart on` create the services. |
+| `script/templates/` (Linux and macOS) | The definitions from which `olaf dashboard on`, `olaf nightly on`, `olaf autostart on` and `olaf service on` register what the system has to start. |
 
 To put back a previous version, copy the file from `log/` over the current one. For the rules, on Linux and macOS:
 
@@ -739,7 +820,7 @@ The service that runs the dashboard is named `olaf-dashboard.service` on Linux (
 - turning the web dashboard on or off, or changing its address, port or password
 ```
 
-The **Schedule** section relies on further rules, which tell Olaf how to treat a scheduled request. For an installation made before the scheduled activities existed, they are listed under "Rules for scheduled activities" in section 11 of [Using Olaf](usage.md).
+The **Schedule** section relies on further rules, which tell Olaf how to treat a scheduled request. For an installation made before the scheduled activities existed, they are listed under "Rules for scheduled activities" in section 11 of [Using Olaf](usage.md). In the same way, the services rely on the rules listed under "Rules for services" in that section: add them before turning a service on.
 
 **Backup and migration.** The file `dashboard.auth` is part of Olaf's folder and is included when the folder is copied. On another computer the same password keeps working; the dashboard itself must be turned on there with `olaf dashboard on`.
 
@@ -747,7 +828,7 @@ The **Schedule** section relies on further rules, which tell Olaf how to treat a
 
 ## 11. If something does not work
 
-Section 15 of [Troubleshooting](troubleshooting.md) lists the symptoms and their remedies: the page does not open, the dashboard does not start, sign-in is refused, an operation is refused.
+Section 15 of [Troubleshooting](troubleshooting.md) lists the symptoms and their remedies: the page does not open, the dashboard does not start, sign-in is refused, an operation is refused. For a service that does not start, a setting that is refused or the page of a service that does not open, see section 17 of the same document.
 
 Two checks answer most questions. **In a terminal on Olaf's computer:**
 
@@ -763,4 +844,4 @@ The first shows whether the dashboard is on, on which address, and whether a pas
 
 ---
 
-Other documents: [Using Olaf](usage.md) for the `olaf` command and the settings; [Scheduled activities](scheduling.md); [Security](security.md) for the risks and the safeguards; [Remote access with Tailscale](remote-access.md); [Troubleshooting](troubleshooting.md); the installation guides for [Linux](install-linux.md), [macOS](install-macos.md) and [Windows](install-windows.md).
+Other documents: [Using Olaf](usage.md) for the `olaf` command and the settings; [Scheduled activities](scheduling.md); [Services](services.md); [Security](security.md) for the risks and the safeguards; [Remote access with Tailscale](remote-access.md); [Troubleshooting](troubleshooting.md); the installation guides for [Linux](install-linux.md), [macOS](install-macos.md) and [Windows](install-windows.md).

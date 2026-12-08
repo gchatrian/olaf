@@ -3,9 +3,12 @@
 #
 #   ./uninstall.sh [--id ID]
 #
-# Stops Olaf and removes autostart, the nightly job, the web dashboard service and
-# the command ~/.local/bin/<ID>.
-# The working folder is NOT touched: journal, memory, rules and settings stay in place.
+# Stops Olaf and removes autostart, the nightly job, the web dashboard service, the
+# services that are on and the command ~/.local/bin/<ID>.
+# The working folder is kept: journal, memory, rules, settings and the data of the
+# services stay in place. A service that was on is turned off as "olaf
+# service off" does: the rules it gave to Olaf are removed and its scheduled
+# activities are disabled.
 
 set -u
 
@@ -69,9 +72,32 @@ esac
 echo "Uninstalling Olaf \"$ID\""
 echo
 
+# The services that are on: each registration is removed, then what "olaf service
+# on" added for Olaf is taken away (when the working folder and Bun are there).
+release_service() {
+    local cli="$dir/script/services/lib/cli.js" notes
+    if [ -z "$dir" ] || [ ! -f "$cli" ] || ! have_command bun; then
+        return 0
+    fi
+    notes=$(bun "$cli" release "$1" 2>/dev/null)
+    if [ -n "$notes" ]; then
+        printf '%s\n' "$notes" | sed 's/^/  [note]    /'
+    fi
+    return 0
+}
+
 # Linux: stops and removes the systemd user units.
 uninstall_systemd() {
-    local unit
+    local unit service service_units=""
+    for service in $(svc_registered); do
+        found=yes
+        unit=$(systemd_svc_name "$service")
+        systemctl --user disable --now --quiet "$unit" >/dev/null 2>&1
+        rm -f "$UNIT_DIR/$unit"
+        echo "  [removed] $UNIT_DIR/$unit"
+        release_service "$service"
+        service_units="$service_units $unit"
+    done
     for unit in "$ID-dashboard.service" "$ID-nightly.timer" "$ID-nightly.service" "$ID.service"; do
         if [ -f "$UNIT_DIR/$unit" ]; then
             found=yes
@@ -81,8 +107,9 @@ uninstall_systemd() {
         fi
     done
     systemctl --user daemon-reload
+    # shellcheck disable=SC2086  # a list of unit names, one word each
     systemctl --user reset-failed "$ID.service" "$ID-nightly.service" "$ID-nightly.timer" \
-        "$ID-dashboard.service" >/dev/null 2>&1
+        "$ID-dashboard.service" $service_units >/dev/null 2>&1
     # The file where systemd records the last timer run: left in place, it would
     # make a new installation run the nightly job at once.
     rm -f "$(systemd_nightly_stamp)"
@@ -91,9 +118,17 @@ uninstall_systemd() {
 
 # macOS: unloads the LaunchAgents from launchd and deletes the plists.
 uninstall_launchd() {
-    local plist
+    local plist service
     # If launchctl cannot unload a job, the plist is removed anyway (so the job does
     # not start at the next login) and the problem is reported at the end.
+    for service in $(svc_registered); do
+        found=yes
+        plist=$(launchd_svc_plist "$service")
+        launchd_unload "$(launchd_svc_label "$service")" || problems=yes
+        rm -f "$plist"
+        echo "  [removed] $plist"
+        release_service "$service"
+    done
     launchd_unload "$(launchd_dashboard_label)" || problems=yes
     launchd_unload "$(launchd_nightly_label)" || problems=yes
     launchd_unload "$(launchd_label)" || problems=yes
@@ -150,11 +185,11 @@ else
     echo
 fi
 if [ -n "$dir" ]; then
-    echo "The working folder $dir was NOT touched:"
+    echo "The working folder $dir was kept:"
 else
-    echo "The working folder (normally ~/olaf) was NOT touched:"
+    echo "The working folder (normally ~/olaf) was kept:"
 fi
-echo "it contains the journal, the compact memory, the rules and the settings."
+echo "it contains the journal, the compact memory, the rules, the settings and the data of the services."
 echo "To delete it (this also deletes the journal), run:"
 if [ -n "$dir" ]; then
     echo "  rm -rf $dir"

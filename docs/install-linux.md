@@ -628,10 +628,11 @@ Required programs:
   [ok]      tmux    /usr/bin/tmux
 
 Working folder: /home/<user>/olaf
-  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh)
+  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh run-service.sh)
   [copied]  script/scheduler/ (cli.js schedule.js scheduler.js)
   [copied]  script/dashboard/ (server.js public/)
-  [copied]  script/templates/ (session.service nightly.service nightly.timer dashboard.service)
+  [copied]  script/services/ (gairdener)
+  [copied]  script/templates/ (session.service nightly.service nightly.timer dashboard.service service.service)
   [created] script/compaction-prompt.md
   [created] olaf.conf
   [created] CLAUDE.md
@@ -706,6 +707,7 @@ Usage: olaf COMMAND
   dashboard on|off    start and enable the web dashboard, or stop and disable it
   dashboard restart   restart the web dashboard
   dashboard password  set the password of the web dashboard
+  service             list the services ("olaf service help" for the other commands)
   help                show this list
 
 Working folder: /home/<user>/olaf
@@ -1304,6 +1306,7 @@ Olaf is installed, answers on Telegram, keeps the journal and starts again by it
 - **[troubleshooting.md](troubleshooting.md)**: what to do when Olaf does not answer or something does not start.
 - **[scheduling.md](scheduling.md)**: scheduled activities. How to have Olaf carry out a request at a set time, once or regularly, for example a report every morning.
 - **[dashboard.md](dashboard.md)**: the optional web dashboard, a password-protected page from which Olaf can be started, stopped and configured in a browser. It is off after installation; the document explains how to turn it on and how to open it from other devices.
+- **[services.md](services.md)**: the services, optional additions that run beside Olaf and extend what it can do. They are off after installation; the document explains how to turn one on and how to configure it. The service included today is described in [gairdener.md](gairdener.md).
 
 ### 12.2 Command reference
 
@@ -1323,6 +1326,7 @@ All commands are entered **on the Raspberry Pi**, in the terminal. They are the 
 | `olaf schedule` | Lists the scheduled activities. With `show`, `add`, `on`, `off`, `run` or `remove`, manages them: see [scheduling.md](scheduling.md). |
 | `olaf send <text>` | Types one message into Olaf's session. Used by the scheduler to deliver the scheduled activities. |
 | `olaf dashboard` | Shows the state of the web dashboard. With `on`, `off`, `restart` or `password`, manages it: see [dashboard.md](dashboard.md). |
+| `olaf service` | Lists the services. With `status`, `on`, `off`, `restart`, `settings`, `set` or `log`, manages one of them: see [services.md](services.md). |
 | `olaf help` | Shows the list of commands. |
 
 ### 12.3 Update Olaf
@@ -1347,6 +1351,6 @@ olaf restart
 
 The update replaces only the scripts. Your rules, your settings and the journal are not modified: the report of the installer marks them with `[kept]` and ends with `Update complete.`
 
-Because the update never modifies your rules, the report can contain a line that begins with `[note]` and says that `CLAUDE.md` has no rules for a function added by the new version, for example `CLAUDE.md has no rules for scheduled activities: see the usage guide to add them.` The text to add, and where, is in section 11 of [usage.md](usage.md), under "Rules for scheduled activities".
+Because the update never modifies your rules, the report can contain a line that begins with `[note]` and says that `CLAUDE.md` has no rules for a function added by the new version, for example `CLAUDE.md has no rules for scheduled activities: see the usage guide to add them.` The text to add, and where, is in section 11 of [usage.md](usage.md), under "Rules for scheduled activities" and "Rules for services".
 
 Claude Code updates itself: no action is required.

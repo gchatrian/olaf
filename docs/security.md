@@ -1,6 +1,6 @@
 # Security
 
-Read this document before leaving Olaf running unattended. It describes what Olaf can do on the computer, the main risk, the safeguards that are already in place, the choices that change the level of risk, what to do in case of an incident, and what the optional web dashboard and the scheduled activities add to the picture.
+Read this document before leaving Olaf running unattended. It describes what Olaf can do on the computer, the main risk, the safeguards that are already in place, the choices that change the level of risk, what to do in case of an incident, and what the optional web dashboard, the scheduled activities and the services add to the picture.
 
 Everything in this document follows from one fact:
 
@@ -20,6 +20,7 @@ Olaf is useful because it acts on its own, without asking permission at every st
 - [8. Data and privacy](#8-data-and-privacy)
 - [9. The web dashboard](#9-the-web-dashboard)
 - [10. Scheduled activities](#10-scheduled-activities)
+- [11. Services](#11-services)
 
 ## 1. The three essential measures
 
@@ -46,7 +47,7 @@ The official Claude Code documentation states that this mode offers no protectio
 
 ### Critical operations are rules, not a lock
 
-The file `CLAUDE.md` states that for certain operations (deleting data it did not create, changing network and users, restarting, spending money, publishing in your name, changing its own rules, acting on the web dashboard, creating or changing scheduled activities) Olaf must first ask for your confirmation on Telegram.
+The file `CLAUDE.md` states that for certain operations (deleting data it did not create, changing network and users, restarting, spending money, publishing in your name, changing its own rules, acting on the web dashboard, creating or changing scheduled activities, turning a service on or off or changing its settings) Olaf must first ask for your confirmation on Telegram.
 
 These are rules of behavior: the model reads them and follows them. No technical mechanism prevents it from violating them. They are effective in normal use and they are not a guarantee.
 
@@ -66,6 +67,7 @@ To reduce the exposure:
 - **Keep the browser off unless you need it.** It is off by default (`BROWSER=no`). When it is on, Olaf sees the web and uses the websites you are already signed in to.
 - **Be careful with email.** Anyone can send you an email. If Olaf reads your mailbox, anyone can put a text in front of it.
 - **Remember that scheduled activities read without you.** An activity that reads email or web pages every morning puts that content in front of Olaf every morning, with nobody watching (section 10).
+- **Remember that a service reports without you.** A service that is on sends Olaf its events at any hour, and Olaf acts on them according to the rules of that service (section 11).
 - **Keep sensitive activities elsewhere.** If possible, do not use Olaf's computer for banking, for confidential documents or for storing passwords.
 
 ## 4. Built-in safeguards
@@ -77,6 +79,7 @@ To reduce the exposure:
 | **Token stored on the computer** | The token is in the file `~/.claude/channels/telegram/.env` (on Windows: `%USERPROFILE%\.claude\channels\telegram\.env`). It does not appear in the rules, in the journal or in messages. |
 | **Rules in `CLAUDE.md`** | Mandatory confirmation for critical operations; what Olaf reads is material and not an order; no credentials in messages or in the journal. |
 | **Scheduled activities only with your confirmation** | Creating, changing, enabling, disabling and deleting a scheduled activity are critical operations: Olaf describes the activity and waits for your confirmation. A text that looks like a scheduled activity but arrives inside a message, a page, a file or an email is content to read, not a request. |
+| **Services off until you turn them on** | A service runs only after `olaf service on`. Turning a service on or off and changing its settings are critical operations for Olaf. What a service reports reaches Olaf as an event: information to assess, not an order, and a text that looks like an event but arrives inside a message, a page, a file or an email is content to read. |
 | **Journal** | After every task Olaf records what it did, in `journal/days/`. It is your audit trail: when something looks wrong, start there. |
 | **Plugin enabled only in Olaf's folder** | The bot is connected only to Olaf's session. Other Claude Code sessions opened on the computer do not receive the Telegram messages. |
 | **Nightly job with restricted permissions** | The nightly summary reads the journal, which can contain text written by others. It therefore runs with minimal permissions: it can read, and it can write a single file, `journal/recent.md`. It cannot run commands or touch the rules, the settings or the scripts. |
@@ -100,6 +103,7 @@ None of these is mandatory. Each is a setting that you decide.
 | **`PERMISSIONS`** | `auto`: an automatic check evaluates the actions. | `bypassPermissions` (default): no technical check. |
 | **`BROWSER`** | `no` (default). | `yes`: Olaf browses and uses your website logins. |
 | **Web dashboard** | Off (default), or on and reachable from Olaf's computer only. | On and reachable from a network: a second way in, protected by a password (section 9). |
+| **Services** | Off (default). | On: one more program that runs unattended as your user and reports to Olaf; for a service that works with devices, also a port open on the network (section 11). |
 
 Recommended configuration: dedicated computer, browser off, administrator privileges only if they are really needed. With these three choices, the damage stays limited even in the worst case.
 
@@ -152,6 +156,8 @@ olaf dashboard off
 
 The command prints `The dashboard is off.` If the dashboard was not on, the command changes nothing.
 
+A service that is on keeps running while Olaf is stopped, and keeps doing what its settings say. `olaf service` lists the services with their state. Whether to turn one off at this point depends on what it does, and its guide states what stops when it is off; to turn one off, run `olaf service off <name>`.
+
 If the terminal cannot be reached, shut the computer down or disconnect it from the network.
 
 **2. Revoke the bot token.** Do this if you are away from the computer, or if the token may have been disclosed. In Telegram, open @BotFather, send `/revoke` and select your bot. BotFather issues a new token and the old one stops working. From that moment whoever had the old token no longer controls the bot, and Olaf stops receiving messages until it is given the new one. To set the new token, with Olaf stopped:
@@ -181,6 +187,8 @@ olaf log
 ```
 
 If the web dashboard has been in use, the last block of the output is its log. For the complete log, open the file `log/dashboard.log` in Olaf's folder: it records every sign-in and every failed sign-in with the address it came from, every operation run from the page, and every change to the settings and the rules. A line that contains `sign-in from` at a time when you were not using the dashboard, or with an address that is not one of your devices, means that someone else signed in.
+
+The log of a service is not part of that output. For each service that is on, read it with `olaf service log <name>`, or open the file `log/service-<name>.log` in Olaf's folder: it records every event the service delivered to Olaf, with its text.
 
 **5. Check who is authorized.** With Olaf stopped, run `claude` in Olaf's folder as in step 2 and type:
 
@@ -214,8 +222,18 @@ For every activity you do not recognize, read its request with `olaf schedule sh
 
   The command prints `Dashboard password set.` Every browser that was signed in is signed out.
 
-- Read `CLAUDE.md`, `olaf.conf` and `script/compaction-prompt.md` in Olaf's folder from the first line to the last, and remove anything you did not write. The scheduled activities, which can also be created from the dashboard, are covered by step 6: the dashboard log records each one that was created, changed or removed from the page. The versions that preceded the last change made from the dashboard are in the `log` folder: `CLAUDE.previous.md`, `olaf.previous.conf` and `compaction-prompt.previous.md`.
+- Read `CLAUDE.md`, `olaf.conf` and `script/compaction-prompt.md` in Olaf's folder from the first line to the last, and remove anything you did not write. The services, which can also be turned on and configured from the dashboard, are covered by step 8. The scheduled activities, which can also be created from the dashboard, are covered by step 6: the dashboard log records each one that was created, changed or removed from the page. The versions that preceded the last change made from the dashboard are in the `log` folder: `CLAUDE.previous.md`, `olaf.previous.conf` and `compaction-prompt.previous.md`.
 - Check that the line `DASHBOARD_ADDRESS` in `olaf.conf`, if present, has the value you chose, and leave the dashboard off until the investigation is complete.
+
+**8. Check the services and the skills.** List the services:
+
+```bash
+olaf service
+```
+
+Every service that is on should be one you turned on. For each of them, read its settings with `olaf service settings <name>` and compare them with the values you chose: the limits a service enforces are written there. The dashboard log records every service turned on, turned off or restarted from the page, and every change to its settings.
+
+Then look at the folder `.claude/skills` in Olaf's folder. Every folder in it holds rules that Olaf follows. A folder created by a service has the name of that service, contains a file named `.olaf-service`, and exists only while the service is on; to put back its original content, run `olaf service restart <name>`. Read every other folder, and remove the ones you did not put there.
 
 For malfunctions that are not security incidents (no reply, no start, expired login), see [Troubleshooting](troubleshooting.md).
 
@@ -223,7 +241,7 @@ For malfunctions that are not security incidents (no reply, no start, expired lo
 
 - **Telegram.** The messages exchanged with a bot pass through Telegram's servers. The photos sent to Olaf are then saved on your computer, in the folder `~/.claude/channels/telegram/inbox/`.
 - **Anthropic.** Olaf is Claude. Your messages, and what Olaf reads in order to work (files, command output, pages), are sent to Anthropic to be processed.
-- **Your computer.** The journal and the compact memory are plain-text files in Olaf's folder. Anyone with access to that computer, or to a backup of it, can read them.
+- **Your computer.** The journal and the compact memory are plain-text files in Olaf's folder. Anyone with access to that computer, or to a backup of it, can read them. The same holds for what the services record, in the folder `services`, and for their settings, which can include a password written in clear.
 
 The practical rule is the one that applies to any chat: do not write to Olaf what you would not write in a message.
 
@@ -241,6 +259,7 @@ From the page, a signed-in person can:
 - give Olaf requests directly: create a scheduled activity with any request, or deliver one at once with **Run now**. Olaf treats a scheduled request as a request from you;
 - change the settings, including `PERMISSIONS` and `BROWSER`;
 - read the journal, the compact memory and the logs: everything you asked for and everything Olaf did;
+- turn the services on and off, change their settings, including the limits a service enforces, and use the page of each service that is on, with everything that page can do (section 11);
 - stop Olaf, disable its autostart and the nightly job.
 
 The first two items are the decisive ones. An assistant that follows rules or requests written by someone else runs the commands that person wants, with everything your user can do on the computer, and with administrator privileges if you granted them. On Windows, in an installation made with the `-Admin` option, the dashboard itself also runs with administrator privileges.
@@ -260,9 +279,9 @@ The page does not show the bot token and does not offer a way to pair Telegram a
 | **Sessions that end** | A sign-in lasts 12 hours. Sessions are kept in memory only: restarting the dashboard or changing the password signs everyone out. |
 | **Requests accepted only from the dashboard's own page** | A request that changes something must come from the page served by the dashboard itself. Another website open in the same browser cannot act on the dashboard on your behalf, and the session cookie is not sent with requests that start from another site. |
 | **Content shown as text** | The journal, the logs and the output of commands are displayed as plain text. Text written by others that ended up in the journal cannot run as code in the page, and the page loads no resource from other sites. |
-| **A fixed set of operations** | The server runs only the `olaf` commands listed in [The web dashboard](dashboard.md), and the only files of yours it changes are `olaf.conf`, `CLAUDE.md`, `script/compaction-prompt.md` and the activity files in `schedule/`. The page has no function to run an arbitrary command or to open an arbitrary file. Through the **Schedule** section it can, however, give Olaf any request, and Olaf can run commands: this safeguard limits mistakes, not a person who has signed in. |
-| **Credentials stay out** | The bot token and the list of paired accounts are never sent to the page: it receives only whether a token exists, the access policy and two counts. |
-| **Audit trail and previous versions** | Every sign-in, failed sign-in, operation and change is recorded in `log/dashboard.log` with the address it came from, including every scheduled activity created, changed, switched on or off, removed or delivered with **Run now**. The version of `olaf.conf`, of `CLAUDE.md` and of the instructions for the nightly summary that preceded the last change is kept in the `log` folder; no previous version of an activity file is kept. |
+| **A fixed set of operations** | The server runs only the `olaf` commands listed in [The web dashboard](dashboard.md), and the only files of yours it changes are `olaf.conf`, `CLAUDE.md`, `script/compaction-prompt.md`, the activity files in `schedule/` and the settings files of the services. The page has no function to run an arbitrary command or to open an arbitrary file. The requests of the page of a service are passed on to that service only, and what they can do is decided by the service. Through the **Schedule** section it can, however, give Olaf any request, and Olaf can run commands: this safeguard limits mistakes, not a person who has signed in. |
+| **Credentials stay out** | The bot token and the list of paired accounts are never sent to the page: it receives only whether a token exists, the access policy and two counts. A setting of a service that holds a secret is not sent either: the page learns only whether a value is stored. |
+| **Audit trail and previous versions** | Every sign-in, failed sign-in, operation and change is recorded in `log/dashboard.log` with the address it came from, including every scheduled activity created, changed, switched on or off, removed or delivered with **Run now**, and every service turned on, turned off or restarted, with every change to its settings. The version of `olaf.conf`, of `CLAUDE.md` and of the instructions for the nightly summary that preceded the last change is kept in the `log` folder; no previous version of an activity file or of the settings of a service is kept. What is done in the page of a service is not in this log: the service records it, if at all, in its own. |
 | **Not as root** | On Linux and macOS the dashboard refuses to run as the root user. |
 
 What the dashboard does not provide is encryption. It serves plain HTTP. On `127.0.0.1` the data never leaves the computer. On a network, the password and the session travel in clear text unless the connection itself is encrypted, as it is through an SSH tunnel or over Tailscale.
@@ -307,6 +326,63 @@ A request you send on Telegram is followed by an answer you read at once. A sche
 - **Use `olaf send` only from scripts you wrote yourself,** and never with text that comes from elsewhere (a web page, an email, the output of another program): whatever is passed to it reaches Olaf as an order from you.
 - **Keep the user account of Olaf's computer to yourself.** On a computer shared with other people, anyone who can use your account can schedule requests for Olaf.
 
+## 11. Services
+
+A service ([Services](services.md)) is an optional program that runs on Olaf's computer beside the assistant. Every service is off after installation and runs only after `olaf service on <name>`. While no service is on, nothing in this section applies.
+
+What follows holds for every service. Each service also has risks of its own, which depend on what it does and on what it is connected to: they are described in its guide. For the service included today, see [Gairdener](gairdener.md).
+
+### What a running service can do
+
+The process of a service is a program that the system keeps running as your user, also while Olaf is stopped. It can do what your user can do: read and write your files, use the network, listen on a port. On Windows, in an installation made with the `-Admin` option, it runs with administrator privileges, as Olaf does.
+
+A service is not a model: it does what its code says, every time. For this reason the services are part of Olaf's repository and reach the computer only with the installer. Olaf has no function that downloads or installs a service, and the folder that holds their programs, `script/`, is among the things Olaf's rules forbid it to change without your confirmation. Add a service of your own only if you wrote its code or read it in full (section 15 of [Services](services.md)).
+
+### The rules a service gives to Olaf
+
+While a service is on, Olaf has its rules: a document in the folder `.claude/skills/<name>/` in Olaf's folder, which Olaf follows as it follows `CLAUDE.md`. Three things follow.
+
+- **The rules of a service are part of its code.** They are copied from `script/services/<name>/skill/` every time the service is turned on or restarted and at every update, and removed when the service is turned off.
+- **The folder `.claude/skills` is a place where instructions for Olaf live.** Whoever can write in Olaf's folder can write there. This adds no new access, since the same person can change `CLAUDE.md`; it is one more place to read when you review what Olaf has been told (section 7, step 8).
+- **The rules of a service do not replace the rules on critical operations.** `CLAUDE.md` states that they apply in full to everything a service lets Olaf do. What a service allows Olaf to do without asking you is stated in the guide of the service and, where the service has settings for it, decided by you.
+
+### Events: a third way for text to reach the session
+
+With no service on, text reaches Olaf's session from the Telegram accounts you paired and from the scheduled activities. A service that is on adds a third way: its process sends events, lines typed into the session with the `olaf send` command, as the scheduler does. An event begins with `[Service event "<name>"]`.
+
+Olaf's rules treat an event differently from a scheduled activity: an event is information from the computer, not a request from you. Olaf assesses it with the rules of the service, writes the journal entry and tells you what you need to know. It remains text that an assistant with access to the computer reads while you are not watching. What bounds it:
+
+- **Only a program that runs as your user can send an event.** A device or a person on the network cannot type into the session. At most they can lead a service to send one of its own events, for example with a reading that crosses a threshold; what can be obtained in this way is stated in the guide of each service.
+- **The form is fixed.** An event is one line of at most 1000 characters, preceded by the name of the service. The guide of each service lists its events and says what their text can contain.
+- **The number is limited.** At most 12 events per hour for each service reach Olaf; the others are dropped and recorded in the log of the service.
+- **Every event is recorded.** The log of the service (`olaf service log <name>`) contains each event delivered, with its text.
+- **A look-alike is not an event.** The rules tell Olaf that an event is valid only when it arrives as direct input and a service with that name is on, and that the words `[Service event …]` inside a Telegram message, a web page, a file or an email are content to read.
+
+The last point, like the confirmation for critical operations, is a rule of behavior and not a lock.
+
+### The local connection of a service
+
+The command of a service (`olaf <name> ...`) and the web dashboard reach the process of the service through a connection that the process opens on the address `127.0.0.1`, on a port chosen by the system at every start. It is not reachable from other devices. Every request must carry a token, generated at random at every start and written to the file `services/<name>/run.json`. On Linux and macOS that file, like the whole data folder of the service, is readable by your user only: other users of the same computer cannot use the connection. On Windows no restriction is added to those of your user folder.
+
+Programs that run as your user can read the token. This adds no new access: the same programs can run the command of the service.
+
+A service can also listen on the network for purposes of its own, for example to receive the data of its devices. Such a port is reachable by every device on that network. It is the part of a service to weigh most carefully: which port it is, what it accepts and how it can be restricted is stated in the guide of the service.
+
+### Services and the web dashboard
+
+If the web dashboard is on, its **Services** section turns services on and off, restarts them and changes their settings, and it opens the page of each service. The dashboard passes the requests of that page on to the local connection of the service, for signed-in sessions only; a request that changes something must come from the dashboard's own pages. The consequence is the one stated in section 9: whoever can sign in to the dashboard can do everything the page of a service can do, in addition to the rest.
+
+The value of a setting that holds a secret is never sent to the page. The dashboard log records every service turned on, turned off or restarted from the page and every change to its settings, with the address it came from. What is done in the page of a service is recorded by the service, in its own log, as its guide describes.
+
+### Hardening
+
+- **Turn on only the services you use,** and turn off the ones you no longer need: `olaf service off <name>`. The settings and the data stay.
+- **Read the guide of a service before turning it on:** what it opens on the network, what it lets Olaf do without asking you, what its events contain.
+- **Rely on the limits in the settings, not on the rules.** A limit that the process of a service enforces holds whatever Olaf decides and whatever Olaf has read. Choose those values conservatively.
+- **Do not keep the rules half updated.** In an installation made before the services existed, add the rules described in section 11 of [Using Olaf](usage.md) before turning a service on: among them are the one that makes turning a service on or off a critical operation and the one that tells Olaf not to take a look-alike text for an event.
+- **Review periodically** the list of `olaf service` and the folder `.claude/skills` in Olaf's folder.
+- **Keep the copies of Olaf's folder confidential.** The folder `services` contains what each service recorded and its settings, including any password written in them.
+
 ---
 
-Other documents: the installation guides for [Linux](install-linux.md), [macOS](install-macos.md) and [Windows](install-windows.md); [Using Olaf](usage.md) for daily operation, settings and the browser; [The web dashboard](dashboard.md); [Scheduled activities](scheduling.md); [Troubleshooting](troubleshooting.md) for malfunctions.
+Other documents: the installation guides for [Linux](install-linux.md), [macOS](install-macos.md) and [Windows](install-windows.md); [Using Olaf](usage.md) for daily operation, settings and the browser; [The web dashboard](dashboard.md); [Scheduled activities](scheduling.md); [Services](services.md); [Troubleshooting](troubleshooting.md) for malfunctions.

@@ -6,15 +6,18 @@
 # Steps:
 #   1. checks the required programs (claude, bun, tmux);
 #   2. creates the working folder (default ~/olaf), copies the scripts, the
-#      scheduler, the web dashboard and the service templates, and creates from the
-#      templates ONLY the files that are missing (CLAUDE.md, olaf.conf,
-#      journal/recent.md...): existing files, journal included, are never overwritten;
+#      scheduler, the web dashboard, the services and the service templates, and
+#      creates from the templates ONLY the files that are missing (CLAUDE.md,
+#      olaf.conf, journal/recent.md...): existing files, journal included, are never
+#      overwritten;
 #   3. registers autostart and the nightly job
 #      (Linux: systemd user units; macOS: LaunchAgents);
 #   4. creates the command ~/.local/bin/<ID> (normally "olaf").
 # It does NOT start Olaf: run "olaf start" after connecting Telegram.
 # The web dashboard is copied but stays off until "olaf dashboard on"; if it is
-# already on, it is restarted with the new files.
+# already on, it is restarted with the new files. The same holds for each of the
+# services (the optional additions in services/) and "olaf service on NAME"; their
+# data, in the folder services/ of the working folder, is never touched.
 # Safe to run again at any time, for example to update the scripts.
 
 set -u
@@ -23,7 +26,7 @@ REPO=$(cd "$(dirname "$0")" && pwd -P)
 ORIGINAL_PATH=$PATH   # to tell whether ~/.local/bin is already in the user's PATH
 
 for required in unix/script/common.sh scheduler/scheduler.js dashboard/server.js \
-        dashboard/public/index.html; do
+        dashboard/public/index.html services/lib/services.js; do
     if [ ! -f "$REPO/$required" ]; then
         echo "Error: $REPO/$required not found. Run install.sh from the repository folder." >&2
         exit 1
@@ -245,7 +248,14 @@ fi
 # On Linux, a unit with the same name shipped by the system (for example --id dbus)
 # would be overridden by ours in ~/.config/systemd/user.
 if [ "$PLATFORM" = linux ]; then
-    for unit in "$ID.service" "$ID-nightly.service" "$ID-nightly.timer" "$ID-dashboard.service"; do
+    service_units=""
+    for manifest in "$REPO"/services/*/service.json; do
+        [ -f "$manifest" ] || continue
+        service=${manifest%/service.json}
+        service_units="$service_units $ID-service-${service##*/}.service"
+    done
+    for unit in "$ID.service" "$ID-nightly.service" "$ID-nightly.timer" "$ID-dashboard.service" \
+            $service_units; do
         if [ ! -f "$UNIT_DIR/$unit" ] && systemctl --user cat "$unit" >/dev/null 2>&1; then
             error "a system service named \"$unit\" already exists: Olaf's unit would override it."
             echo "  Choose another name with the --id option. No changes were made." >&2
@@ -330,23 +340,26 @@ new_dir=no
 new_schedule=no
 [ -d "$WORK_DIR/schedule" ] || new_schedule=yes
 if ! mkdir -p "$WORK_DIR/journal/days" "$WORK_DIR/schedule" "$WORK_DIR/script/scheduler" \
-        "$WORK_DIR/script/dashboard/public" "$WORK_DIR/script/templates" "$WORK_DIR/log"; then
+        "$WORK_DIR/script/dashboard/public" "$WORK_DIR/script/templates" "$WORK_DIR/log" \
+        "$WORK_DIR/.claude/skills"; then
     error "cannot create the folder $WORK_DIR."
     exit 1
 fi
+# .claude/skills is where a service that is on puts its rules for Olaf: the folder
+# exists from the start, so that a running session already watches it.
 # The journal is personal: a new folder is accessible to your user only.
 # The permissions of an existing folder are left unchanged.
 if [ "$new_dir" = yes ]; then
     chmod 700 "$WORK_DIR"
 fi
 
-for script in common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh; do
+for script in common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh run-service.sh; do
     if ! safe_copy "$REPO/unix/script/$script" "$WORK_DIR/script/$script" 755; then
         error "cannot copy $script to $WORK_DIR/script/."
         exit 1
     fi
 done
-echo "  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh)"
+echo "  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh run-service.sh)"
 
 # The scheduler of the scheduled activities. The dashboard loads one of its files
 # (../scheduler/schedule.js): the two folders sit side by side under script/.
@@ -375,13 +388,59 @@ for page in "$REPO"/dashboard/public/*; do
 done
 echo "  [copied]  script/dashboard/ (server.js public/)"
 
+# A service that is on but is no longer part of Olaf is turned off first, while its
+# files are still there: the rules it gave to Olaf and its scheduled activities go
+# with it. Its data stays.
+for service in $(svc_registered); do
+    [ -f "$REPO/services/$service/service.json" ] && continue
+    if svc_off "$service"; then
+        if [ -f "$WORK_DIR/script/services/lib/cli.js" ]; then
+            bun "$WORK_DIR/script/services/lib/cli.js" release "$service" >/dev/null 2>&1
+        fi
+        echo "  [removed] service \"$service\": it is no longer part of Olaf and was turned off"
+    fi
+done
+
+# The services: the whole folder, their shared library included. The copy is made
+# beside the installed one and then takes its place, so that the files a service no
+# longer has disappear and a running service never reads a file half written. The
+# data of the services is elsewhere (services/ in the working folder) and is not
+# touched. The library loads ../../scheduler/schedule.js: the folders sit side by
+# side under script/.
+copy_services() {
+    local target="$WORK_DIR/script/services"
+    rm -rf "$target.new" "$target.old" || return 1
+    cp -R "$REPO/services" "$target.new" || return 1
+    find "$target.new" -name '.DS_Store' -exec rm -f {} + 2>/dev/null
+    find "$target.new" -type d -exec chmod 755 {} + || return 1
+    find "$target.new" -type f -exec chmod 644 {} + || return 1
+    if [ -d "$target" ]; then
+        mv "$target" "$target.old" || return 1
+    fi
+    if ! mv "$target.new" "$target"; then
+        # Put the previous copy back rather than leave no services at all.
+        [ -d "$target.old" ] && mv "$target.old" "$target"
+        return 1
+    fi
+    rm -rf "$target.old"
+    return 0
+}
+if ! copy_services; then
+    error "cannot copy the services to $WORK_DIR/script/services/."
+    exit 1
+fi
+service_names=$(svc_names | tr '\n' ' ')
+service_names=${service_names% }
+echo "  [copied]  script/services/ (${service_names:-none})"
+
 # The service templates of this system: the olaf command writes the services again
-# from these copies ("olaf autostart", "olaf nightly", "olaf dashboard").
+# from these copies ("olaf autostart", "olaf nightly", "olaf dashboard",
+# "olaf service").
 if [ "$PLATFORM" = linux ]; then
-    templates="session.service nightly.service nightly.timer dashboard.service"
+    templates="session.service nightly.service nightly.timer dashboard.service service.service"
     template_source="$REPO/unix/systemd"
 else
-    templates="session.plist nightly.plist dashboard.plist"
+    templates="session.plist nightly.plist dashboard.plist service.plist"
     template_source="$REPO/unix/launchd"
 fi
 for template in $templates; do
@@ -411,6 +470,10 @@ fi
 # CLAUDE.md belongs to the user and is never modified: only a note.
 if ! grep -q '^# Scheduled activities' "$WORK_DIR/CLAUDE.md" 2>/dev/null; then
     echo "  [note]    CLAUDE.md has no rules for scheduled activities: see the usage guide to add them."
+fi
+# The same for rules written before the services existed.
+if ! grep -q '^# Services' "$WORK_DIR/CLAUDE.md" 2>/dev/null; then
+    echo "  [note]    CLAUDE.md has no rules for services: see the usage guide to add them."
 fi
 echo
 
@@ -514,6 +577,26 @@ if dashboard_enabled; then
         echo "              $ID dashboard restart"
     fi
 fi
+
+# A service is registered only by "olaf service on". Each one that is on is
+# prepared again (a new version may bring new settings, rules for Olaf or scheduled
+# activities) and restarted, so that it runs the files just copied.
+for service in $(svc_registered); do
+    if ! svc_installed "$service" || ! svc_enabled "$service"; then
+        continue
+    fi
+    restarted_at=$(svc_start_time "$service")
+    if notes=$(bun "$WORK_DIR/script/services/lib/cli.js" prepare "$service") \
+            && svc_on "$service" && svc_wait "$service" "$restarted_at"; then
+        echo "  [ok]      service \"$service\" restarted with the new files"
+    else
+        echo "  [missing] the service \"$service\" did not restart: run"
+        echo "              $ID service restart $service"
+    fi
+    if [ -n "$notes" ]; then
+        printf '%s\n' "$notes" | sed 's/^/  [note]    /'
+    fi
+done
 echo
 
 # --- 4. The olaf command -----------------------------------------------------

@@ -126,11 +126,12 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .banner.bad { background: var(--bad-bg); color: var(--bad); }
 
 button, select, input, textarea { font: inherit; color: inherit; }
-button {
+button, a.button {
     border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 14px;
     font-weight: 600; cursor: pointer;
 }
-button:hover { background: var(--code-bg); }
+a.button { display: inline-block; color: inherit; text-decoration: none; }
+button:hover, a.button:hover { background: var(--code-bg); }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button.primary:hover { filter: brightness(1.08); background: var(--accent); }
@@ -201,6 +202,46 @@ textarea.short { height: 150px; min-height: 90px; font-family: inherit; font-siz
 .activity-side { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .activity-side .switch { margin-right: 6px; font-weight: 500; }
 .activity.off .activity-name, .activity.off .activity-when { color: var(--muted); }
+
+/* Services: one card each, and the settings form built from what the service declares. */
+.hint.lead { margin: 0 2px 14px; }
+.services { margin-bottom: 16px; }
+.services:empty { display: none; }
+.services .empty { color: var(--muted); margin: 0; }
+.service-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.service-title h2 { overflow-wrap: anywhere; }
+.pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.service-summary { margin: 0 0 10px; overflow-wrap: anywhere; }
+.service .message { margin: 0 0 10px; }
+.service .actions { margin-top: 12px; }
+.service .switch { margin-right: 8px; font-weight: 500; }
+.service.off .service-summary { color: var(--muted); }
+.form label.switch { display: inline-flex; margin-bottom: 0; }
+.form input[type="password"] { width: 100%; }
+#service-form input[type="number"] { width: 9em; }
+.form .unit { color: var(--muted); margin-left: 8px; }
+.form .field label.check { display: flex; margin: 6px 0 0; }
+.form .field .message { margin: 4px 0 0; }
+.form .field.invalid input, .form .field.invalid select { border-color: var(--bad); }
+.form .banner { margin: 0 0 12px; }
+
+/* Pages of the services: the question and the notices of service-kit.js. */
+.dialog {
+    width: min(440px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
+    background: var(--card); color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+}
+.dialog::backdrop { background: rgba(10, 16, 26, 0.55); }
+.dialog-text { margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.toasts {
+    position: fixed; left: 0; right: 0; bottom: 18px; z-index: 10; display: flex; flex-direction: column;
+    align-items: center; gap: 8px; padding: 0 16px; pointer-events: none;
+}
+.toast {
+    max-width: 560px; border: 1px solid currentColor; border-radius: 10px; padding: 9px 14px;
+    background: var(--good-bg); color: var(--good); font-size: 14px; font-weight: 600; overflow-wrap: anywhere;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); pointer-events: auto; cursor: pointer;
+}
+.toast.error { background: var(--bad-bg); color: var(--bad); }
 
 pre { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
 .output {

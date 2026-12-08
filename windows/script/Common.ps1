@@ -1,11 +1,11 @@
 # Common.ps1 - functions shared by the Olaf scripts for Windows.
 #
-# Dot-sourced by start.ps1, nightly.ps1, dashboard.ps1, olaf.ps1, install.ps1 and
-# uninstall.ps1.
+# Dot-sourced by start.ps1, nightly.ps1, dashboard.ps1, run-service.ps1, olaf.ps1,
+# install.ps1 and uninstall.ps1.
 #
 # Part 1: platform-independent logic (olaf.conf, claude arguments, placeholders, logs,
 #         pid files, memory backup, restart request, web dashboard, scheduled
-#         activities, messages for the session).
+#         activities, messages for the session, services).
 # Part 2: Windows-specific functions (scheduled tasks, shortcuts, user PATH, privileges,
 #         process termination, console, key input for the session window).
 #
@@ -1170,13 +1170,357 @@ function Get-OlafConsoleInputError {
     return "the message could not be typed: the helper process failed (code $Code)."
 }
 
+# ----- Services ---------------------------------------------------------------------
+#
+# A service is an optional addition to Olaf with a process of its own. Its files are in
+# script\services\<NAME>\, its data in services\<NAME>\. The process is run by the
+# launcher script\run-service.ps1, which the scheduled task "<ID>-service-<NAME>" starts
+# at login: a service is on when that task exists and is enabled. The launcher writes
+# its own process id to log\service-<NAME>.pid and the one of the process to
+# log\service-<NAME>.process.pid. Everything that does not touch Windows is done by
+# script\services\lib\cli.js, the request to a running process to end included.
+
+# Words that cannot be the name of a service: the commands of "olaf" and two folders.
+$script:OlafServiceReserved = @('status', 'start', 'stop', 'restart', 'show', 'compact', 'log', 'autostart',
+    'nightly', 'schedule', 'send', 'dashboard', 'help', 'service', 'services', 'lib')
+# Seconds the commands wait for a service to say that it is ready.
+$script:OlafServiceWait = 30
+
+# True if the text can be the name of a service.
+function Test-OlafServiceName {
+    param([string]$Name)
+    if ($Name -cnotmatch '^[a-z][a-z0-9-]{1,23}\z') { return $false }
+    return ($script:OlafServiceReserved -cnotcontains $Name)
+}
+
+function Get-OlafServiceTaskName {
+    param([string]$Id, [string]$Name)
+    return "$Id-service-$Name"
+}
+
+function Get-OlafServiceLog {
+    param([string]$Dir, [string]$Name)
+    return (Join-OlafPath $Dir 'log' "service-$Name.log")
+}
+
+function Get-OlafServiceCli {
+    param([string]$Dir)
+    return (Join-OlafPath $Dir 'script' 'services' 'lib' 'cli.js')
+}
+
+function Get-OlafServiceRunner {
+    param([string]$Dir)
+    return (Join-OlafPath $Dir 'script' 'services' 'lib' 'run.js')
+}
+
+# Names of the two pid files of a service (see Get-OlafPidFile): the launcher, then the
+# process. A name cannot contain a dot: the files of two services never collide.
+function Get-OlafServicePidNames {
+    param([string]$Name)
+    return @("service-$Name", "service-$Name.process")
+}
+
+# powershell.exe arguments to run the launcher of a service, hidden.
+function Get-OlafServiceArguments {
+    param([string]$Dir, [string]$Name)
+    return ((Get-OlafScriptArguments (Join-OlafPath $Dir 'script' 'run-service.ps1') -Hidden) + ' -Name ' + $Name)
+}
+
+# Relative paths of what is under a folder, at any depth: the files or, with -Folders,
+# the folders (each one after the folders it contains).
+function Get-OlafTreeItems {
+    param([string]$Folder, [switch]$Folders, [string]$Prefix = '')
+    $found = @()
+    if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return $found }
+    foreach ($item in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object Name)) {
+        $relative = $item.Name
+        if ($Prefix -ne '') { $relative = Join-Path $Prefix $item.Name }
+        if ($item.PSIsContainer) {
+            $found += @(Get-OlafTreeItems -Folder (Join-Path $Folder $item.Name) -Folders:$Folders -Prefix $relative)
+            if ($Folders) { $found += $relative }
+        } elseif (-not $Folders) {
+            $found += $relative
+        }
+    }
+    return $found
+}
+
+# Makes Destination a copy of the folder Source: the files and folders that are no
+# longer in Source are removed first, then every file is copied.
+function Copy-OlafTree {
+    param([string]$Source, [string]$Destination)
+    $files = @(Get-OlafTreeItems $Source)
+    $folders = @(Get-OlafTreeItems $Source -Folders)
+    foreach ($relative in @(Get-OlafTreeItems $Destination)) {
+        if ($files -notcontains $relative) { Remove-Item -LiteralPath (Join-Path $Destination $relative) -Force }
+    }
+    foreach ($relative in @(Get-OlafTreeItems $Destination -Folders)) {
+        if ($folders -notcontains $relative) { Remove-Item -LiteralPath (Join-Path $Destination $relative) -Recurse -Force }
+    }
+    foreach ($relative in @('') + $folders) {
+        $folder = $Destination
+        if ($relative -ne '') { $folder = Join-Path $Destination $relative }
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+    }
+    foreach ($relative in $files) {
+        $target = Join-Path $Destination $relative
+        Copy-Item -LiteralPath (Join-Path $Source $relative) -Destination $target -Force
+        # Removes the "downloaded from the Internet" mark, if present.
+        try { Unblock-File -LiteralPath $target -ErrorAction Stop } catch { $null = $_ }
+    }
+}
+
+# Names of the folders of Folder that are services: a valid name and, with
+# -WithManifest, a service.json file inside.
+function Get-OlafServiceFolders {
+    param([string]$Folder, [switch]$WithManifest)
+    $names = @()
+    if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return $names }
+    foreach ($d in @(Get-ChildItem -LiteralPath $Folder -Directory -Force)) {
+        if (-not (Test-OlafServiceName $d.Name)) { continue }
+        if ($WithManifest -and -not (Test-Path -LiteralPath (Join-OlafPath $Folder $d.Name 'service.json') -PathType Leaf)) { continue }
+        $names += $d.Name
+    }
+    return $names
+}
+
+# The names sorted character by character, each one once.
+function Get-OlafSortedNames {
+    param([string[]]$Names)
+    $unique = @()
+    foreach ($n in $Names) { if ($unique -cnotcontains $n) { $unique += $n } }
+    $sorted = [string[]]$unique
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    return $sorted
+}
+
+# True if the files of the service are in script\services\.
+function Test-OlafServiceInstalled {
+    param([string]$Dir, [string]$Name)
+    if (-not (Test-OlafServiceName $Name)) { return $false }
+    return (Test-Path -LiteralPath (Join-OlafPath $Dir 'script' 'services' $Name 'service.json') -PathType Leaf)
+}
+
+# Names of the installed services, sorted.
+function Get-OlafServiceNames {
+    param([string]$Dir)
+    return (Get-OlafSortedNames @(Get-OlafServiceFolders (Join-OlafPath $Dir 'script' 'services') -WithManifest))
+}
+
+# Names of the services that may be on, sorted: the installed ones, and those whose
+# files are gone while their data folder is still there.
+function Get-OlafServiceCandidates {
+    param([string]$Dir)
+    $names = @(Get-OlafServiceFolders (Join-OlafPath $Dir 'script' 'services') -WithManifest)
+    $names += @(Get-OlafServiceFolders (Join-Path $Dir 'services'))
+    return (Get-OlafSortedNames $names)
+}
+
+# True if the service is on: its scheduled task exists and is enabled.
+function Test-OlafServiceOn {
+    param([string]$Id, [string]$Name)
+    if (-not (Test-OlafServiceName $Name)) { return $false }
+    $task = Get-OlafTask (Get-OlafServiceTaskName $Id $Name)
+    return ($null -ne $task -and $task.Enabled)
+}
+
+# True if log\service-<NAME>.log holds a line whose text (what follows the date) matches
+# Pattern and that was written at or after Since (to the second). The first SkipLines
+# lines are ignored: they were there before the start being checked.
+function Test-OlafServiceLogLine {
+    param([string]$Dir, [string]$Name, [string]$Pattern, [DateTime]$Since, [int]$SkipLines = 0)
+    $file = Get-OlafServiceLog $Dir $Name
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $lines = Read-OlafLines $file
+    # Fewer lines than before: the log was trimmed in the meantime.
+    if ($SkipLines -gt $lines.Length) { $SkipLines = 0 }
+    $floor = $Since.AddTicks(-($Since.Ticks % 10000000))
+    for ($i = $SkipLines; $i -lt $lines.Length; $i++) {
+        $m = [regex]::Match($lines[$i], '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)  (.*)$')
+        if (-not $m.Success -or $m.Groups[2].Value -cnotmatch $Pattern) { continue }
+        $stamp = [DateTime]::MinValue
+        $parsed = [DateTime]::TryParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss',
+            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$stamp)
+        if ($parsed -and $stamp -ge $floor) { return $true }
+    }
+    return $false
+}
+
+# True if the service has written its "<NAME>: ready." line at or after Since.
+function Test-OlafServiceReady {
+    param([string]$Dir, [string]$Name, [DateTime]$Since, [int]$SkipLines = 0)
+    $pattern = '^' + [regex]::Escape($Name) + ': ready\.\s*$'
+    return (Test-OlafServiceLogLine -Dir $Dir -Name $Name -Pattern $pattern -Since $Since -SkipLines $SkipLines)
+}
+
+# True if, at or after Since, the log says that the service is not starting (a setting
+# that is not valid, a missing program, Bun missing...).
+function Test-OlafServiceGaveUp {
+    param([string]$Dir, [string]$Name, [DateTime]$Since, [int]$SkipLines = 0)
+    return (Test-OlafServiceLogLine -Dir $Dir -Name $Name -Pattern 'not starting' -Since $Since -SkipLines $SkipLines)
+}
+
+# True if the service is running: the launcher and the process are running, and the
+# process has written its "ready." line since the launcher started.
+function Test-OlafServiceRunning {
+    param([string]$Dir, [string]$Name, [int]$SkipLines = 0)
+    if (-not (Test-OlafServiceName $Name)) { return $false }
+    $pidNames = @(Get-OlafServicePidNames $Name)
+    $launcherFile = Get-OlafPidFile $Dir $pidNames[0]
+    if ((Get-OlafProcessFromPid $launcherFile).State -eq 'absent') { return $false }
+    if ((Get-OlafProcessFromPid (Get-OlafPidFile $Dir $pidNames[1])).State -eq 'absent') { return $false }
+    $since = Get-OlafPidStart $launcherFile
+    if ($null -eq $since) { return $false }
+    return (Test-OlafServiceReady -Dir $Dir -Name $Name -Since $since -SkipLines $SkipLines)
+}
+
+# State of a service: 'off' (no enabled scheduled task), 'running' or 'stopped' (on,
+# but not running).
+function Get-OlafServiceState {
+    param([string]$Dir, [string]$Id, [string]$Name)
+    if (-not (Test-OlafServiceOn $Id $Name)) { return 'off' }
+    if (Test-OlafServiceRunning $Dir $Name) { return 'running' }
+    return 'stopped'
+}
+
+# Asks the running process of a service to end, as a stop signal does on Linux and
+# macOS: the service closes what it has open and removes services\<NAME>\run.json.
+# Waits for it (a few seconds). Returns $true if the process is gone or was not
+# running, $false if it is still there or could not be asked (Bun or the services
+# command missing).
+function Request-OlafServiceStop {
+    param([string]$Dir, [string]$Name)
+    $bun = Find-OlafExecutable 'bun'
+    if ($null -eq $bun -or -not (Test-Path -LiteralPath (Get-OlafServiceCli $Dir) -PathType Leaf)) { return $false }
+    return ((Invoke-OlafServiceCli -Bun $bun -Dir $Dir -Arguments @('stop', $Name)).Code -eq 0)
+}
+
+# True if the process described by a result of Get-OlafProcessFromPid is still running.
+function Test-OlafProcessRunning {
+    param($Info)
+    if ($null -eq $Info -or $Info.State -eq 'absent') { return $false }
+    $p = Get-Process -Id $Info.Pid -ErrorAction SilentlyContinue
+    if ($null -eq $p) { return $false }
+    # A process that cannot be inspected (it runs as administrator) counts as the same.
+    if ($null -eq $Info.Started) { return $true }
+    try {
+        return ([Math]::Abs(($p.StartTime - $Info.Started).TotalSeconds) -le 1)
+    } catch {
+        return $true
+    }
+}
+
+# Stops a service: its process and its launcher (run-service.ps1). The process is asked
+# to end first: the launcher, which does not relaunch a process that ended without an
+# error, then ends on its own. What is still running after that (the process did not
+# end, Bun is missing, the launcher was waiting to relaunch a process that had failed)
+# is ended at once. Returns $true if nothing is left running, $false if a process could
+# not be stopped (usually for lack of privileges).
+function Stop-OlafServiceLauncher {
+    param([string]$Dir, [string]$Id, [string]$Name)
+    $pidNames = @(Get-OlafServicePidNames $Name)
+    $launcherFile = Get-OlafPidFile $Dir $pidNames[0]
+    $launcher = Get-OlafProcessFromPid $launcherFile
+    if ((Get-OlafProcessFromPid (Get-OlafPidFile $Dir $pidNames[1])).State -ne 'absent') {
+        if (Request-OlafServiceStop $Dir $Name) {
+            # The launcher removes its pid file, then ends: both are waited for, so
+            # that a start that follows does not find the old launcher still there.
+            for ($i = 0; $i -lt 25; $i++) {
+                if ((Get-OlafProcessFromPid $launcherFile).State -eq 'absent' -and -not (Test-OlafProcessRunning $launcher)) { break }
+                Start-Sleep -Milliseconds 200
+            }
+        }
+    }
+    Stop-OlafTask (Get-OlafServiceTaskName $Id $Name)
+    if (-not (Stop-OlafPidProcesses $Dir $pidNames)) { return $false }
+    # A launcher that has removed its pid file and is still there has nothing left to do.
+    if (Test-OlafProcessRunning $launcher) {
+        Stop-OlafTree $launcher.Pid
+        Start-Sleep -Milliseconds 500
+        if ($launcher.State -eq 'active' -and (Test-OlafProcessRunning $launcher)) { return $false }
+    }
+    # A process that was ended at once leaves its run file behind.
+    Remove-Item -LiteralPath (Join-OlafPath $Dir 'services' $Name 'run.json') -Force -ErrorAction SilentlyContinue
+    return $true
+}
+
+# Starts a service through its scheduled task, after stopping a copy that may still be
+# running. If the task cannot be started the launcher is started directly, unless
+# -NoFallback is given (an installation that runs as administrator, from a window that
+# does not). Returns $null if the start was requested, otherwise the error message.
+function Start-OlafServiceLauncher {
+    param([string]$Dir, [string]$Id, [string]$Name, [switch]$NoFallback)
+    if (-not (Stop-OlafServiceLauncher $Dir $Id $Name)) { return 'the copy that is running could not be stopped' }
+    $task = Get-OlafServiceTaskName $Id $Name
+    $startError = Start-OlafTask $task
+    if ($null -eq $startError) { return $null }
+    if ($NoFallback) { return "cannot start the scheduled task `"$task`": $startError" }
+    try {
+        Start-OlafServiceDirect $Dir $Name
+        return $null
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
+# Waits until the service is running (at most Seconds seconds). Since is the time the
+# start was requested and SkipLines the number of lines its log had then. Returns $true
+# if it is running; stops waiting as soon as the log says "not starting" or the launcher
+# has come and gone.
+function Wait-OlafService {
+    param([string]$Dir, [string]$Name, [DateTime]$Since, [int]$SkipLines = 0, [int]$Seconds = $script:OlafServiceWait)
+    $launcherFile = Get-OlafPidFile $Dir (@(Get-OlafServicePidNames $Name)[0])
+    $seen = $false
+    for ($i = 0; $i -lt ($Seconds * 2); $i++) {
+        if (Test-OlafServiceRunning $Dir $Name $SkipLines) { return $true }
+        if (Test-OlafServiceGaveUp -Dir $Dir -Name $Name -Since $Since -SkipLines $SkipLines) { return $false }
+        $alive = ((Get-OlafProcessFromPid $launcherFile).State -ne 'absent')
+        if ($alive) { $seen = $true } elseif ($seen) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    return (Test-OlafServiceRunning $Dir $Name $SkipLines)
+}
+
+# Runs script\services\lib\cli.js and collects what it prints, for the scripts that
+# show it among their own lines (the installer) or not at all. Returns an object with
+# Code (exit code, -1 if the command could not be run), Lines (what it printed) and
+# Errors (its error messages).
+function Invoke-OlafServiceCli {
+    param([string]$Bun, [string]$Dir, [string[]]$Arguments)
+    $r = New-Object psobject -Property @{ Code = -1; Lines = @(); Errors = @() }
+    try {
+        $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $Bun
+        $info.Arguments = Join-OlafArguments (@((Get-OlafServiceCli $Dir)) + $Arguments)
+        $info.WorkingDirectory = $Dir
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.StandardOutputEncoding = $encoding
+        $info.StandardErrorEncoding = $encoding
+        $p = [System.Diagnostics.Process]::Start($info)
+        # The two streams are read at the same time: neither can fill up and block.
+        $pending = $p.StandardError.ReadToEndAsync()
+        $out = $p.StandardOutput.ReadToEnd()
+        $p.WaitForExit()
+        $r.Code = $p.ExitCode
+        $r.Lines = @(($out -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_.TrimEnd() })
+        $r.Errors = @(($pending.Result -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_.TrimEnd() })
+    } catch {
+        $r.Errors = @("Error: cannot run the services command: $($_.Exception.Message)")
+    }
+    return $r
+}
+
 # Parses the command given to "olaf". Returns the command name, 'help' if there is no
 # argument, or 'unknown'.
 function Get-OlafCommand {
     param([object[]]$Arguments)
     # "console-input" is not for people: it is the helper process of "send".
     $valid = @('status', 'start', 'stop', 'restart', 'show', 'compact', 'log', 'autostart', 'nightly',
-        'schedule', 'send', 'dashboard', 'help', 'console-input')
+        'schedule', 'send', 'dashboard', 'service', 'help', 'console-input')
     if ($null -eq $Arguments -or $Arguments.Count -eq 0) { return 'help' }
     $first = ([string]$Arguments[0]).Trim().ToLowerInvariant()
     if ($first -eq '') { return 'help' }
@@ -1458,6 +1802,29 @@ function Register-OlafDashboardTask {
     }
 }
 
+# Registers (or updates) the scheduled task that starts one service at login: hidden
+# window, no time limit, restarted if the launcher fails.
+function Register-OlafServiceTask {
+    param([string]$Id, [string]$Dir, [string]$Name, [switch]$Elevated)
+    try {
+        $user = Get-OlafWindowsUser
+        $level = 'Limited'
+        if ($Elevated) { $level = 'Highest' }
+        $action = New-ScheduledTaskAction -Execute (Get-OlafPowerShell) -Argument (Get-OlafServiceArguments $Dir $Name) -WorkingDirectory $Dir
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel $level
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -StartWhenAvailable -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+        # The default limit is 72 hours: PT0S = no limit.
+        $settings.ExecutionTimeLimit = 'PT0S'
+        Register-ScheduledTask -TaskName (Get-OlafServiceTaskName $Id $Name) -TaskPath '\' -Action $action -Trigger $trigger `
+            -Principal $principal -Settings $settings -Description "Olaf: service $Name (folder $Dir)" -Force -ErrorAction Stop | Out-Null
+        return $null
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
 # Enables or disables a scheduled task. Returns $null on success, otherwise the error
 # message.
 function Set-OlafTaskEnabled {
@@ -1549,6 +1916,14 @@ function Start-OlafDashboardDirect {
     param([string]$Dir)
     $scriptFile = Join-OlafPath $Dir 'script' 'dashboard.ps1'
     Start-Process -FilePath (Get-OlafPowerShell) -ArgumentList (Get-OlafScriptArguments $scriptFile -Hidden) `
+        -WorkingDirectory $Dir -WindowStyle Hidden | Out-Null
+}
+
+# Starts the launcher of a service directly, hidden (used when its task cannot be
+# started).
+function Start-OlafServiceDirect {
+    param([string]$Dir, [string]$Name)
+    Start-Process -FilePath (Get-OlafPowerShell) -ArgumentList (Get-OlafServiceArguments $Dir $Name) `
         -WorkingDirectory $Dir -WindowStyle Hidden | Out-Null
 }
 

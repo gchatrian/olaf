@@ -1,7 +1,8 @@
 // Olaf dashboard: the page.
 //
 // Everything that comes from the server is written with textContent: journal, logs,
-// rules and scheduled activities are plain text and are never interpreted as HTML.
+// rules, scheduled activities and what the services declare are plain text and are
+// never interpreted as HTML.
 
 'use strict';
 
@@ -11,6 +12,7 @@ let state = null;            // last answer of /api/state
 let tab = 'overview';
 let pollTimer = null;
 let logTimer = null;
+let logWanted = null;       // a log to select as soon as the Logs section opens
 let hiddenJob = 0;           // id of the operation panel that was closed
 let actionError = '';
 let settingsShown = null;    // the settings last copied into the form
@@ -21,6 +23,12 @@ let scheduleDrawn = '';      // what the list shows: it is redrawn only when thi
 let editing = null;          // the activity in the form: null, { create: true } or one of the list
 let editorClean = '';        // the form as it was when it was opened
 let previewTimer = null;
+let servicesData = null;     // last answer of /api/services
+let servicesDrawn = '';      // what the cards show: they are redrawn only when this changes
+let servicesFocus = '';      // the control of the cards that had the keyboard at the last redraw
+let switching = null;        // { id, on }: the switch being applied by the operation in progress
+let configuring = null;      // the service in the settings form, as last loaded
+let configClean = '';        // the settings form as it was when it was filled
 
 const KNOWN_MODELS = ['opus', 'sonnet', 'haiku', 'fable'];
 
@@ -50,7 +58,9 @@ async function api(method, path, body) {
         throw new Error(data.error || 'Sign in first.');
     }
     if (!response.ok) {
-        throw new Error(data.error || 'Error ' + response.status + '.');
+        const error = new Error(data.error || 'Error ' + response.status + '.');
+        error.errors = data.errors || null;      // { field: sentence } when single values are refused
+        throw error;
     }
     return data;
 }
@@ -100,6 +110,10 @@ $('logout').addEventListener('click', async () => {
     scheduleData = null;
     scheduleDrawn = '';
     closeEditor();
+    servicesData = null;
+    servicesDrawn = '';
+    servicesFocus = '';
+    closeConfig();
     showLogin();
 });
 
@@ -284,6 +298,9 @@ function render() {
 
     // The list of activities follows the files while its section is open.
     if (tab === 'schedule') loadSchedule();
+    // So do the services: an operation changes which are on and which are running.
+    if (!running) switching = null;
+    if (tab === 'services') loadServices();
 }
 
 // --- Operations --------------------------------------------------------------
@@ -489,7 +506,7 @@ $('rules-save').addEventListener('click', async () => {
 });
 
 window.addEventListener('beforeunload', (event) => {
-    if (rulesDirty() || settingsDirty() || editorDirty()) {
+    if (rulesDirty() || settingsDirty() || editorDirty() || configDirty()) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -897,6 +914,463 @@ $('activity').addEventListener('submit', async (event) => {
     }
 });
 
+// --- Services ----------------------------------------------------------------
+// Optional additions to Olaf, each with a process, settings and a page of its own. A
+// service is turned on, turned off and restarted with the olaf command, as an operation;
+// its settings form is built from the list of settings the service declares.
+
+function servicesMessage(kind, text) {
+    $('services-message').className = 'message ' + kind;
+    $('services-message').textContent = text;
+}
+
+async function loadServices() {
+    try {
+        servicesData = await api('GET', '/api/services');
+        drawServices();
+        return true;
+    } catch (e) {
+        if (!$('app').hidden) {
+            $('services-problem').textContent = e.message;
+            $('services-problem').hidden = false;
+            servicesDrawn = '';
+        }
+        return false;
+    }
+}
+
+function serviceCard(service, running) {
+    const card = element('article', 'card service' + (service.on ? '' : ' off'));
+
+    const head = element('div', 'card-head');
+    const title = element('div', 'service-title');
+    title.appendChild(element('h2', '', service.name));
+    title.appendChild(element('span', 'tag', service.id));
+    head.appendChild(title);
+    const pills = element('div', 'pills');
+    const onPill = element('span');
+    setPill(onPill, service.on ? 'good' : '', service.on ? 'On' : 'Off');
+    pills.appendChild(onPill);
+    if (service.on) {
+        const runPill = element('span');
+        setPill(runPill, service.running ? 'good' : 'bad', service.running ? 'Running' : 'Not running');
+        pills.appendChild(runPill);
+    }
+    head.appendChild(pills);
+    card.appendChild(head);
+
+    card.appendChild(element('p', 'service-summary', service.summary));
+    if (service.on && !service.running && !running) {
+        card.appendChild(element('p', 'message bad',
+            'It is on, but its process is not running: its log (log/service-' + service.id + '.log) says why.'));
+    }
+    const wrong = service.settings.filter((setting) => service.errors[setting.key]).map((setting) => setting.label);
+    if (wrong.length > 0) {
+        card.appendChild(element('p', 'message bad', 'The service does not start until ' +
+            (wrong.length === 1 ? 'this setting is' : 'these settings are') + ' corrected: ' + wrong.join(', ') + '.'));
+    }
+
+    const actions = element('div', 'actions');
+    const label = element('label', 'switch');
+    const box = element('input');
+    box.type = 'checkbox';
+    box.checked = switching && switching.id === service.id ? switching.on : service.on;
+    box.disabled = running;
+    box.dataset.key = service.id + ':switch';
+    box.setAttribute('aria-label', 'Service "' + service.name + '"');
+    box.addEventListener('change', () => switchService(service, box));
+    label.appendChild(box);
+    const slider = element('span', 'slider');
+    slider.setAttribute('aria-hidden', 'true');
+    label.appendChild(slider);
+    label.appendChild(element('span', '', box.checked ? 'On' : 'Off'));
+    actions.appendChild(label);
+    if (service.on) {
+        const restart = element('button', '', 'Restart');
+        restart.type = 'button';
+        restart.disabled = running;
+        restart.dataset.key = service.id + ':restart';
+        restart.addEventListener('click', () => restartService(service));
+        actions.appendChild(restart);
+    }
+    if (service.on && service.page) {
+        const open = element('a', 'button', 'Open');
+        open.href = '/services/' + service.id + '/';
+        open.dataset.key = service.id + ':open';
+        open.setAttribute('aria-label', 'Open the page of "' + service.name + '"');
+        actions.appendChild(open);
+    }
+    if (service.settings.length > 0) {
+        const settings = element('button', '', 'Settings');
+        settings.type = 'button';
+        settings.dataset.key = service.id + ':settings';
+        settings.setAttribute('aria-label', 'Settings of "' + service.name + '"');
+        settings.addEventListener('click', () => openConfig(service));
+        actions.appendChild(settings);
+    }
+    const logButton = element('button', '', 'Log');
+    logButton.type = 'button';
+    logButton.dataset.key = service.id + ':log';
+    logButton.setAttribute('aria-label', 'Log of "' + service.name + '"');
+    logButton.addEventListener('click', () => showServiceLog(service.id));
+    actions.appendChild(logButton);
+    card.appendChild(actions);
+
+    card.appendChild(element('p', 'hint', 'Version ' + service.version));
+    return card;
+}
+
+function drawServices() {
+    const data = servicesData;
+    if (!data) return;
+    syncConfig();
+    const running = jobRunning();
+    const key = JSON.stringify([data, running, switching]);
+    if (key === servicesDrawn) return;
+    servicesDrawn = key;
+
+    $('services-problem').textContent = data.error ? 'The state of the services could not be read:\n' + data.error : '';
+    $('services-problem').hidden = !data.error;
+
+    // A redrawn list keeps the keyboard where it was, also across an operation, during
+    // which the control that started it is disabled and cannot hold it.
+    const list = $('services-list');
+    const active = document.activeElement;
+    if (active && list.contains(active)) servicesFocus = active.dataset.key || '';
+    else if (active && active !== document.body) servicesFocus = '';
+    list.textContent = '';
+    if (data.services.length === 0) {
+        const card = element('article', 'card');
+        card.appendChild(element('p', 'empty', 'No service is installed.'));
+        list.appendChild(card);
+        return;
+    }
+    for (const service of data.services) list.appendChild(serviceCard(service, running));
+    if (servicesFocus) {
+        const again = Array.from(list.querySelectorAll('[data-key]')).find((node) => node.dataset.key === servicesFocus);
+        if (again && !again.disabled) again.focus({ preventScroll: true });
+    }
+}
+
+// Starts an operation on a service. change: { id, on } when it is a switch, shown in its
+// new position while the operation runs.
+async function serviceOperation(path, body, change) {
+    try {
+        const data = await api('POST', path, body);
+        switching = change || null;
+        servicesMessage('', '');
+        hiddenJob = 0;
+        if (state) state.job = data.job;
+        await refresh();
+        $('job').scrollIntoView({ block: 'nearest' });
+        return true;
+    } catch (e) {
+        servicesMessage('bad', e.message);
+        return false;
+    }
+}
+
+async function switchService(service, box) {
+    const wanted = box.checked;
+    if (!wanted && !window.confirm('Turn off "' + service.name + '"? It stops now and stays off until it is turned ' +
+        'on again. Olaf no longer follows its rules and its scheduled activities are disabled. ' +
+        'Its settings and its data are kept.')) {
+        box.checked = true;
+        return;
+    }
+    const change = { id: service.id, on: wanted };
+    const done = await serviceOperation('/api/services/switch', change, change);
+    if (!done) box.checked = !wanted;
+}
+
+async function restartService(service) {
+    if (!window.confirm('Restart "' + service.name + '"? What it is doing is interrupted.')) return false;
+    return serviceOperation('/api/services/restart', { id: service.id });
+}
+
+// The settings form. Every value travels as the text the settings file holds: "yes" or
+// "no" for a switch, HH:MM for a time, a point for the decimals. A secret is never sent
+// to the page: its field is empty, and left empty it keeps the value it has.
+
+function rangeText(setting) {
+    const min = setting.type === 'port' ? 1024 : setting.min;
+    const max = setting.type === 'port' ? 65535 : setting.max;
+    if (min !== null && max !== null) return 'From ' + min + ' to ' + max + '.';
+    if (min !== null) return 'At least ' + min + '.';
+    if (max !== null) return 'At most ' + max + '.';
+    return '';
+}
+
+function settingControl(setting) {
+    let control;
+    if (setting.type === 'choice') {
+        control = element('select');
+        for (const choice of setting.options) {
+            const option = element('option', '', choice.label);
+            option.value = choice.value;
+            control.appendChild(option);
+        }
+        if (!setSelect(control, setting.value)) {
+            // A value the file holds and the service does not accept: shown, so that it is not replaced unseen.
+            const option = element('option', '', setting.value === '' ? '(empty)' : setting.value + ' (not valid)');
+            option.value = setting.value;
+            control.appendChild(option);
+            control.value = setting.value;
+        }
+        return control;
+    }
+    control = element('input');
+    if (setting.type === 'yesno') {
+        control.type = 'checkbox';
+        control.checked = setting.value === 'yes';
+    } else if (setting.type === 'integer' || setting.type === 'decimal' || setting.type === 'port') {
+        control.type = 'number';
+        control.step = setting.type === 'decimal' ? 'any' : '1';
+        if (setting.type === 'port') {
+            control.min = '1024';
+            control.max = '65535';
+        } else {
+            if (setting.min !== null) control.min = String(setting.min);
+            if (setting.max !== null) control.max = String(setting.max);
+        }
+        control.value = setting.value;
+    } else if (setting.type === 'time') {
+        control.type = 'time';
+        control.value = setting.value;
+    } else if (setting.type === 'secret') {
+        control.type = 'password';
+        control.maxLength = 200;
+        control.autocomplete = 'new-password';
+        control.placeholder = setting.set ? '(set: leave empty to keep it)' : '(not set)';
+    } else {
+        control.type = 'text';
+        control.className = setting.type === 'address' ? 'flush' : 'plain';
+        control.maxLength = 200;
+        control.spellcheck = false;
+        control.autocomplete = 'off';
+        control.setAttribute('autocapitalize', 'off');
+        if (setting.type === 'address') control.inputMode = 'decimal';
+        control.value = setting.value;
+    }
+    return control;
+}
+
+function settingField(setting) {
+    const field = element('div', 'field');
+    const control = settingControl(setting);
+    control.id = 'service-set-' + setting.key;
+    control.dataset.key = setting.key;
+    control.dataset.type = setting.type;
+    control.required = !setting.optional && setting.type !== 'secret' && setting.type !== 'yesno';
+
+    if (setting.type === 'yesno') {
+        const label = element('label', 'switch');
+        label.appendChild(control);
+        const slider = element('span', 'slider');
+        slider.setAttribute('aria-hidden', 'true');
+        label.appendChild(slider);
+        label.appendChild(element('span', '', setting.label));
+        field.appendChild(label);
+    } else {
+        const label = element('label', '', setting.label);
+        label.htmlFor = control.id;
+        field.appendChild(label);
+        field.appendChild(control);
+        if (setting.unit) field.appendChild(element('span', 'unit', setting.unit));
+    }
+
+    if (setting.type === 'secret' && setting.optional && setting.set) {
+        // An empty field keeps the stored value: removing it is asked for explicitly.
+        const remove = element('label', 'check');
+        const box = element('input');
+        box.type = 'checkbox';
+        box.id = control.id + '-clear';
+        box.dataset.clear = setting.key;
+        box.addEventListener('change', () => {
+            control.disabled = box.checked;
+            if (box.checked) control.value = '';
+            control.placeholder = box.checked ? '(removed when you save)' : '(set: leave empty to keep it)';
+        });
+        remove.appendChild(box);
+        remove.appendChild(element('span', '', 'Remove the stored value'));
+        field.appendChild(remove);
+    }
+
+    const notes = [];
+    if (setting.help) notes.push(setting.help);
+    if (rangeText(setting)) notes.push(rangeText(setting));
+    if (setting.optional) notes.push(setting.type === 'secret' ? 'It is optional.' : 'It can be left empty.');
+    if (setting.type === 'secret') notes.push('The value is never shown here.');
+    const hint = element('p', 'hint', notes.join(' '));
+    hint.id = control.id + '-hint';
+    field.appendChild(hint);
+    const error = element('p', 'message bad');
+    error.id = control.id + '-error';
+    error.hidden = true;
+    field.appendChild(error);
+    control.setAttribute('aria-describedby', hint.id + ' ' + error.id);
+    return field;
+}
+
+function configControls() {
+    return Array.from($('service-form-fields').querySelectorAll('[data-key]'));
+}
+
+function configValues() {
+    const values = {};
+    for (const control of configControls()) {
+        const type = control.dataset.type;
+        let value = control.value;
+        if (type === 'yesno') value = control.checked ? 'yes' : 'no';
+        else if (type === 'time') value = value.slice(0, 5);
+        else if (type === 'decimal') value = value.trim().replace(/^(-?)\./, '$10.');
+        else if (type !== 'secret') value = value.trim();
+        values[control.dataset.key] = value;
+    }
+    return values;
+}
+
+// The secrets whose stored value is to be removed.
+function configClears() {
+    return Array.from($('service-form-fields').querySelectorAll('[data-clear]'))
+        .filter((box) => box.checked)
+        .map((box) => box.dataset.clear);
+}
+
+function configText() {
+    return JSON.stringify([configValues(), configClears()]);
+}
+
+function configDirty() {
+    return configuring !== null && configText() !== configClean;
+}
+
+function configMessage(kind, text) {
+    $('service-form-message').className = 'message ' + kind;
+    $('service-form-message').textContent = text;
+}
+
+// Writes under each field what is wrong with its value; returns the first field in error.
+function showSettingErrors(errors) {
+    let first = null;
+    for (const control of configControls()) {
+        const text = errors[control.dataset.key] || '';
+        const line = $(control.id + '-error');
+        line.textContent = text;
+        line.hidden = text === '';
+        control.closest('.field').classList.toggle('invalid', text !== '');
+        if (text === '') control.removeAttribute('aria-invalid');
+        else control.setAttribute('aria-invalid', 'true');
+        if (text !== '' && first === null) first = control;
+    }
+    return first;
+}
+
+function fillConfig(service) {
+    configuring = service;
+    $('service-form-title').textContent = 'Settings of "' + service.name + '"';
+    $('service-form-file').textContent = 'services/' + service.id + '/settings.conf';
+    const fields = $('service-form-fields');
+    fields.textContent = '';
+    if (service.settings.length === 0) fields.appendChild(element('p', 'hint', 'This service has no settings.'));
+    for (const setting of service.settings) fields.appendChild(settingField(setting));
+    $('service-form-save').disabled = service.settings.length === 0;
+    $('service-form-reset').disabled = service.settings.length === 0;
+    showSettingErrors(service.errors);
+    configClean = configText();
+}
+
+// What the form depends on: when it changes, the settings file or the service changed.
+function configSource(service) {
+    return JSON.stringify([service.settings, service.errors, service.hash]);
+}
+
+// The form follows the file until someone starts editing it.
+function syncConfig() {
+    if (!configuring || !servicesData) return;
+    const fresh = servicesData.services.find((service) => service.id === configuring.id);
+    if (!fresh) {
+        closeConfig();
+        return;
+    }
+    if (configDirty() || configSource(fresh) === configSource(configuring)) return;
+    const active = document.activeElement;
+    const focused = active && $('service-form-fields').contains(active) ? active.id : '';
+    fillConfig(fresh);
+    if (focused && $(focused)) $(focused).focus();
+}
+
+function closeConfig() {
+    configuring = null;
+    $('service-form').hidden = true;
+    $('service-form-fields').textContent = '';
+}
+
+function openConfig(service) {
+    if (configDirty() && !window.confirm('Discard the changes you have not saved?')) return;
+    fillConfig(service);
+    configMessage('', '');
+    $('service-form-notice').hidden = true;
+    $('service-form').hidden = false;
+    $('service-form').scrollIntoView({ block: 'nearest' });
+    const controls = configControls();
+    (controls.length ? controls[0] : $('service-form-close')).focus();
+}
+
+// Fills the form again with what the file holds now.
+async function reloadConfig() {
+    const id = configuring.id;
+    const loaded = await loadServices();
+    if (!loaded || configuring === null || configuring.id !== id) return;
+    const fresh = servicesData.services.find((service) => service.id === id);
+    if (fresh) fillConfig(fresh);
+}
+
+$('service-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (configuring === null) return;
+    const service = configuring;
+    $('service-form-notice').hidden = true;
+    try {
+        const answer = await api('POST', '/api/services/settings',
+            { id: service.id, values: configValues(), clear: configClears(), hash: service.hash });
+        if (configuring === null || configuring.id !== service.id) return;
+        configClean = configText();
+        await reloadConfig();
+        if (!answer.changed) {
+            configMessage('', 'Nothing to save: the settings are unchanged.');
+        } else if (answer.restartNeeded) {
+            configMessage('', '');
+            $('service-form-notice').hidden = false;
+        } else {
+            configMessage('good', 'Saved.');
+        }
+    } catch (e) {
+        if (configuring === null || configuring.id !== service.id) return;
+        const first = e.errors ? showSettingErrors(e.errors) : null;
+        configMessage('bad', e.message);
+        if (first) first.focus();
+    }
+});
+
+$('service-form-reset').addEventListener('click', async () => {
+    if (configuring === null) return;
+    configClean = configText();
+    configMessage('', '');
+    $('service-form-notice').hidden = true;
+    await reloadConfig();
+});
+
+$('service-form-close').addEventListener('click', () => {
+    if (configDirty() && !window.confirm('Discard the changes you have not saved?')) return;
+    closeConfig();
+});
+
+$('service-form-restart').addEventListener('click', async () => {
+    if (configuring === null) return;
+    if (await restartService(configuring)) $('service-form-notice').hidden = true;
+});
+
 // --- Journal and memory ------------------------------------------------------
 
 async function loadJournalList() {
@@ -971,6 +1445,41 @@ async function loadLog() {
     }
 }
 
+// The list of the logs: the fixed ones of the page, then one for each installed service.
+async function loadLogChoices() {
+    const select = $('log-select');
+    let logs = null;
+    try {
+        logs = (await api('GET', '/api/logs')).logs;
+    } catch (e) {
+        logs = null;        // the list stays as it is
+    }
+    const wanted = logWanted || select.value;
+    logWanted = null;
+    if (logs !== null) {
+        const current = Array.from(select.querySelectorAll('option[data-service]'));
+        const same = current.length === logs.length &&
+            logs.every((item, index) => current[index].value === item.name && current[index].textContent === item.label);
+        if (!same) {
+            for (const option of current) option.remove();
+            for (const item of logs) {
+                const option = element('option', '', item.label);
+                option.value = item.name;
+                option.dataset.service = '1';
+                select.appendChild(option);
+            }
+        }
+    }
+    if (!setSelect(select, wanted)) select.value = 'service';
+}
+
+// Opens the Logs section on the log of a service.
+function showServiceLog(id) {
+    logWanted = 'service-' + id;
+    showTab('logs');
+    $('log-select').focus();
+}
+
 function logAuto() {
     clearInterval(logTimer);
     if ($('log-auto').checked && tab === 'logs') logTimer = setInterval(loadLog, 5000);
@@ -988,13 +1497,14 @@ function showTab(name) {
     for (const button of $('tabs').querySelectorAll('button')) {
         button.classList.toggle('active', button.dataset.tab === name);
     }
-    for (const id of ['overview', 'schedule', 'settings', 'rules', 'journal', 'logs']) {
+    for (const id of ['overview', 'schedule', 'services', 'settings', 'rules', 'journal', 'logs']) {
         $('tab-' + id).hidden = id !== name;
     }
     if (name === 'schedule') loadSchedule();
+    if (name === 'services') loadServices();
     if (name === 'rules' && !rulesDirty()) loadRules();
     if (name === 'journal') loadJournalList();
-    if (name === 'logs') loadLog();
+    if (name === 'logs') loadLogChoices().then(loadLog);
     logAuto();
 }
 

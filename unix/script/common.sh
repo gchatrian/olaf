@@ -9,8 +9,12 @@
 #   - service control:
 #       systemd_*  Linux, user units
 #       launchd_*  macOS, user LaunchAgents
-#       service_*, autostart_*, nightly_*, dashboard_*
+#       service_*, autostart_*, nightly_*, dashboard_*, svc_*
 #                  dispatch to the block for the current platform.
+#
+# Two different things are called "service" here. service_* is the session: the
+# systemd/launchd service that keeps Olaf running. svc_* are Olaf's services: the
+# optional additions under script/services/, each with a process of its own.
 #
 # Targets bash 3.2 (the macOS system shell) and BSD userland: no associative
 # arrays, no "timeout", no "date -d", no "sed -i".
@@ -119,6 +123,18 @@ valid_id() {
         ''|-*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;;
     esac
     return 0
+}
+
+# valid_service_name NAME : the ID rule of a service (an optional addition under
+# script/services/): 2-24 characters, lowercase letters, digits and hyphens,
+# starting with a letter, and not a command of Olaf.
+valid_service_name() {
+    case "$1" in
+        ''|[!abcdefghijklmnopqrstuvwxyz]*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;;
+        status|start|stop|restart|show|compact|log|autostart|nightly|schedule|send) return 1 ;;
+        dashboard|help|service|services|lib) return 1 ;;
+    esac
+    [ "${#1}" -ge 2 ] && [ "${#1}" -le 24 ]
 }
 
 valid_time() {
@@ -232,9 +248,10 @@ substitute() {
 # template_dir : folder with the installed copies of the unit/plist templates.
 template_dir() { echo "$WORK_DIR/script/templates"; }
 
-# generate TEMPLATE DEST [xml] : copies a unit/plist template to DEST, filling in
-# {{ID}}, {{DIR}}, {{HOME}} and, from NIGHT_TIME, {{NIGHT_TIME}}, {{HOUR}} and
-# {{MINUTE}}. With "xml" the paths are escaped for the plist XML (& < >).
+# generate TEMPLATE DEST [xml|plain] [NAME] : copies a unit/plist template to DEST,
+# filling in {{ID}}, {{DIR}}, {{HOME}}, from NIGHT_TIME {{NIGHT_TIME}}, {{HOUR}} and
+# {{MINUTE}}, and with NAME (the name of one of Olaf's services) {{NAME}}. With
+# "xml" the paths are escaped for the plist XML (& < >).
 # Explicit mode 644: launchd rejects a plist writable by others (for example with
 # umask 002), with an error that does not say so.
 generate() {
@@ -249,6 +266,7 @@ generate() {
     fi
     substitute '{{ID}}' "$ID" < "$1" \
         | substitute '{{DIR}}' "$d" \
+        | substitute '{{NAME}}' "${4:-}" \
         | substitute '{{NIGHT_TIME}}' "$NIGHT_TIME" \
         | substitute '{{HOME}}' "$h" \
         | substitute '{{HOUR}}' "$((10#$hour))" \
@@ -432,6 +450,58 @@ systemd_dashboard_off() {
     return 0
 }
 
+# Olaf's services: one unit each, which exists only while the service is on.
+systemd_svc_name()    { echo "$ID-service-$1.service"; }
+systemd_svc_unit()    { echo "$UNIT_DIR/$ID-service-$1.service"; }
+systemd_svc_active()  { systemctl --user is-active --quiet "$(systemd_svc_name "$1")"; }
+# systemd_svc_ours NAME : the unit file was written from the template for this
+# service. A file with the same name can also be the session unit of another
+# installation whose ID is "<ID>-service-NAME": that one is never touched.
+systemd_svc_ours() {
+    grep -q "^ExecStart=.*/script/run-service\.sh $1\$" "$(systemd_svc_unit "$1")" 2>/dev/null
+}
+systemd_svc_enabled() {
+    systemd_svc_ours "$1" \
+        && [ "$(systemctl --user is-enabled "$(systemd_svc_name "$1")" 2>/dev/null)" = enabled ]
+}
+
+# restart, not start: a service that is already running loads the new unit and the
+# new files.
+systemd_svc_on() {
+    mkdir -p "$UNIT_DIR" || return 1
+    if [ -f "$(systemd_svc_unit "$1")" ] && ! systemd_svc_ours "$1"; then
+        error "$(systemd_svc_unit "$1") already exists and does not belong to the service \"$1\"."
+        return 1
+    fi
+    generate "$(template_dir)/service.service" "$(systemd_svc_unit "$1")" plain "$1" || return 1
+    systemctl --user daemon-reload || return 1
+    systemctl --user enable --quiet "$(systemd_svc_name "$1")" || return 1
+    systemctl --user restart "$(systemd_svc_name "$1")"
+}
+
+systemd_svc_off() {
+    if systemd_svc_ours "$1"; then
+        systemctl --user disable --now --quiet "$(systemd_svc_name "$1")" || return 1
+        rm -f "$(systemd_svc_unit "$1")"
+        systemctl --user daemon-reload
+        systemctl --user reset-failed "$(systemd_svc_name "$1")" >/dev/null 2>&1
+    fi
+    return 0
+}
+
+# systemd_svc_registered : the names of the services that have a unit, one per line.
+systemd_svc_registered() {
+    local file name
+    for file in "$UNIT_DIR/$ID-service-"*.service; do
+        [ -f "$file" ] || continue
+        name=${file##*/"$ID"-service-}
+        name=${name%.service}
+        if valid_service_name "$name" && systemd_svc_ours "$name"; then
+            echo "$name"
+        fi
+    done
+}
+
 systemd_next_nightly() {
     local value
     value=$(systemctl --user show "$ID-nightly.timer" -p NextElapseUSecRealtime --value 2>/dev/null)
@@ -525,10 +595,11 @@ launchd_available() {
     launchd_installed || launchd_loaded "$(launchd_label)" || [ -f "$(template_dir)/session.plist" ]
 }
 
-# launchd_generate TEMPLATE PLIST : writes a LaunchAgent from a template and checks it.
+# launchd_generate TEMPLATE PLIST [NAME] : writes a LaunchAgent from a template and
+# checks it. NAME is the name of one of Olaf's services, for its plist.
 launchd_generate() {
     mkdir -p "$AGENTS_DIR" || return 1
-    generate "$1" "$2" xml || return 1
+    generate "$1" "$2" xml "${3:-}" || return 1
     if have_command plutil; then
         plutil -lint "$2" >/dev/null || return 1
     fi
@@ -622,6 +693,35 @@ launchd_dashboard_off() {
     rm -f "$(launchd_dashboard_plist)"
 }
 
+# Olaf's services: same mechanism, one plist each, which exists only while the
+# service is on. An ID has no dots, so the labels of two installations never mix.
+launchd_svc_label()   { echo "local.$ID.service.$1"; }
+launchd_svc_plist()   { echo "$AGENTS_DIR/local.$ID.service.$1.plist"; }
+launchd_svc_enabled() { [ -f "$(launchd_svc_plist "$1")" ]; }
+launchd_svc_active() {
+    launchctl print "$(launchd_domain)/$(launchd_svc_label "$1")" 2>/dev/null | grep -q 'state = running'
+}
+launchd_svc_on() {
+    launchd_unload "$(launchd_svc_label "$1")" || return 1
+    launchd_generate "$(template_dir)/service.plist" "$(launchd_svc_plist "$1")" "$1" || return 1
+    launchd_load "$(launchd_svc_plist "$1")" "$(launchd_svc_label "$1")"
+}
+launchd_svc_off() {
+    launchd_unload "$(launchd_svc_label "$1")" || return 1
+    rm -f "$(launchd_svc_plist "$1")"
+}
+launchd_svc_registered() {
+    local file name
+    for file in "$AGENTS_DIR/local.$ID.service."*.plist; do
+        [ -f "$file" ] || continue
+        name=${file##*/local."$ID".service.}
+        name=${name%.plist}
+        if valid_service_name "$name"; then
+            echo "$name"
+        fi
+    done
+}
+
 # --- Platform dispatch -------------------------------------------------------
 
 service_prepare() {
@@ -665,6 +765,16 @@ dashboard_active()  { if [ "$PLATFORM" = linux ]; then systemd_dashboard_active;
 dashboard_service_on()  { if [ "$PLATFORM" = linux ]; then systemd_dashboard_on;  else launchd_dashboard_on;  fi; }
 dashboard_service_off() { if [ "$PLATFORM" = linux ]; then systemd_dashboard_off; else launchd_dashboard_off; fi; }
 
+# Olaf's services (NAME is the name of the service).
+svc_enabled()    { if [ "$PLATFORM" = linux ]; then systemd_svc_enabled "$1"; else launchd_svc_enabled "$1"; fi; }
+svc_active()     { if [ "$PLATFORM" = linux ]; then systemd_svc_active "$1";  else launchd_svc_active "$1";  fi; }
+# svc_on NAME : (re)generates the registration of the service and (re)starts it.
+svc_on()         { if [ "$PLATFORM" = linux ]; then systemd_svc_on "$1";      else launchd_svc_on "$1";      fi; }
+# svc_off NAME : stops the service and removes its registration.
+svc_off()        { if [ "$PLATFORM" = linux ]; then systemd_svc_off "$1";     else launchd_svc_off "$1";     fi; }
+# svc_registered : the names of the services that are on, one per line.
+svc_registered() { if [ "$PLATFORM" = linux ]; then systemd_svc_registered;   else launchd_svc_registered;   fi; }
+
 # --- Dashboard: is it answering? ---------------------------------------------
 # The server writes "dashboard: listening on <url>" to log/dashboard.log once it
 # accepts connections, and "..., not starting." when it gives up.
@@ -701,4 +811,66 @@ dashboard_running() {
     dashboard_active || return 1
     ! grep -E 'dashboard: (listening on |.*not starting)' "$WORK_DIR/log/dashboard.log" 2>/dev/null \
         | tail -n 1 | grep -q 'not starting'
+}
+
+# --- Olaf's services ---------------------------------------------------------
+# The optional additions under script/services/: one folder each, with a manifest
+# (service.json). The process of a service writes "<name>: ready." to
+# log/service-<name>.log once it works, and "..., not starting." when it gives up.
+
+services_dir() { echo "$WORK_DIR/script/services"; }
+
+# svc_installed NAME : true if NAME is a service copied by the installer.
+svc_installed() {
+    valid_service_name "$1" && [ -f "$(services_dir)/$1/service.json" ]
+}
+
+# svc_names : the installed services, one per line.
+svc_names() {
+    local file name
+    for file in "$(services_dir)"/*/service.json; do
+        [ -f "$file" ] || continue
+        name=${file%/service.json}
+        name=${name##*/}
+        if valid_service_name "$name"; then
+            echo "$name"
+        fi
+    done
+}
+
+# svc_logged_since NAME TEXT TIME : true if the last line of the log of the service
+# that contains TEXT was written at TIME ("YYYY-MM-DD HH:MM:SS") or later.
+svc_logged_since() {
+    local last
+    last=$(grep -F "$2" "$WORK_DIR/log/service-$1.log" 2>/dev/null | tail -n 1 | cut -c1-19)
+    [ -n "$last" ] && [ ! "$last" \< "$3" ]
+}
+
+# svc_start_time NAME : prints a start time that is later than every line already in
+# the log of the service, waiting one second if a line was written in this very
+# second: a line left by the previous run is then never taken for the new one.
+svc_start_time() {
+    local last
+    last=$(tail -n 1 "$WORK_DIR/log/service-$1.log" 2>/dev/null | cut -c1-19)
+    if [ -n "$last" ] && [ ! "$last" \< "$(now)" ]; then
+        sleep 1
+    fi
+    now
+}
+
+# svc_wait NAME TIME : waits up to 30 seconds for a service started at TIME to be
+# ready. Ends at once when the service logs that it gave up.
+svc_wait() {
+    local n=0
+    while [ "$n" -lt 30 ]; do
+        if svc_active "$1" && svc_logged_since "$1" "$1: ready." "$2"; then
+            return 0
+        fi
+        if svc_logged_since "$1" 'not starting' "$2"; then
+            return 1
+        fi
+        sleep 1
+        n=$((n + 1))
+    done
+    return 1
 }

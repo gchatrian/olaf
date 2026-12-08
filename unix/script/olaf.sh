@@ -7,6 +7,8 @@
 #   olaf schedule [list|show|add|on|off|run|remove|help]
 #   olaf send TEXT...        (or "olaf send -": the text comes from standard input)
 #   olaf dashboard [status|on|off|restart|password]
+#   olaf service [list|status|on|off|restart|settings|set|log|help]
+#   olaf NAME ...            (the command of the service NAME, when it has one)
 #
 # Same behavior on Linux (systemd) and macOS (launchd): the differences are in the
 # systemd_* and launchd_* functions of common.sh.
@@ -41,6 +43,7 @@ TOKEN_FILE="$HOME/.claude/channels/telegram/.env"
 SERVER_FILE="$WORK_DIR/script/dashboard/server.js"
 AUTH_FILE="$WORK_DIR/dashboard.auth"
 SCHEDULE_CLI="$WORK_DIR/script/scheduler/cli.js"
+SERVICES_CLI="$WORK_DIR/script/services/lib/cli.js"
 SEND_LOCK="$WORK_DIR/log/send.lock"
 # "olaf send" types into the session only when Claude has been running for at
 # least this many seconds: before that it may not be reading its input yet.
@@ -83,6 +86,7 @@ Usage: $ID COMMAND
   dashboard on|off    start and enable the web dashboard, or stop and disable it
   dashboard restart   restart the web dashboard
   dashboard password  set the password of the web dashboard
+  service             list the services ("$ID service help" for the other commands)
   help                show this list
 
 Working folder: $WORK_DIR
@@ -386,7 +390,7 @@ dashboard_url() {
 }
 
 cmd_status() {
-    local state start when current minutes started
+    local state start when current minutes started service
     echo "Olaf \"$ID\" - folder $WORK_DIR"
     if ! service_prepare >/dev/null 2>&1; then
         row "Service:" "unknown (systemd/launchd not reachable)"
@@ -458,6 +462,17 @@ cmd_status() {
     else
         row "Dashboard:" "on, but not running (see log/dashboard.log)"
     fi
+
+    # One row for every service that is on.
+    for service in $(svc_names); do
+        if svc_enabled "$service"; then
+            if svc_active "$service"; then
+                row "Service $service:" "on, running"
+            else
+                row "Service $service:" "on, but not running (see log/service-$service.log)"
+            fi
+        fi
+    done
 }
 
 # cmd_status_machine [login] : the state as "key=value" lines, read by the
@@ -918,6 +933,206 @@ cmd_dashboard() {
     esac
 }
 
+# --- Services ----------------------------------------------------------------
+# The optional additions under script/services/. What touches systemd or launchd is
+# here and in common.sh (svc_*); the rest is in script/services/lib/cli.js.
+
+# What every command on a service needs.
+svc_checks() {
+    if ! have_command bun; then
+        error "Bun not found (required by the services). Install it (see the installation guide) and retry."
+        return 1
+    fi
+    if [ ! -f "$SERVICES_CLI" ]; then
+        error "$SERVICES_CLI not found: run install.sh again."
+        return 1
+    fi
+    return 0
+}
+
+# svc_cli ARGS... : runs the part of "olaf service" written in JavaScript.
+svc_cli() {
+    svc_checks || return 1
+    bun "$SERVICES_CLI" "$@"
+}
+
+# svc_known NAME : true if NAME is an installed service; otherwise says so.
+svc_known() {
+    if svc_installed "$1"; then
+        return 0
+    fi
+    error "there is no service \"$1\". List the services with: $ID service"
+    return 1
+}
+
+# svc_state NAME : prints "on" or "off" (the registration exists and is enabled),
+# then "running" or "stopped" (the registration is active).
+svc_state() {
+    if ! svc_enabled "$1"; then
+        echo "off stopped"
+    elif svc_active "$1"; then
+        echo "on running"
+    else
+        echo "on stopped"
+    fi
+}
+
+# svc_state_from_files NAME : the same, when systemd/launchd cannot be reached, from
+# the files the service keeps: the "enabled" marker, and run.json, which a live
+# process rewrites every 15 seconds.
+svc_state_from_files() {
+    local folder="$WORK_DIR/services/$1"
+    if [ ! -f "$folder/enabled" ]; then
+        echo "off stopped"
+    elif [ -n "$(find "$folder/run.json" -mmin -1 2>/dev/null)" ]; then
+        echo "on running"
+    else
+        echo "on stopped"
+    fi
+}
+
+# svc_launch NAME : (re)starts the service, waits for it to be ready and reports a
+# failure with the last lines of its log.
+svc_launch() {
+    local since
+    since=$(svc_start_time "$1")
+    if ! svc_on "$1"; then
+        error "could not start the service \"$1\"."
+        # Not registered: what "prepare" added for Olaf is taken away again, so that
+        # the service is off in every respect.
+        if ! svc_enabled "$1"; then
+            svc_cli release "$1" >/dev/null 2>&1
+        fi
+        return 1
+    fi
+    if svc_wait "$1" "$since"; then
+        return 0
+    fi
+    error "the service \"$1\" did not start. Last lines of log/service-$1.log:"
+    tail -n 10 "$WORK_DIR/log/service-$1.log" >&2 2>/dev/null
+    return 1
+}
+
+# cmd_service_list [--machine] : with --machine, one line per installed service
+# ("NAME on|off running|stopped") and nothing else, for the dashboard.
+cmd_service_list() {
+    local name state states="" reachable=no
+    if service_prepare >/dev/null 2>&1; then
+        reachable=yes
+    fi
+    for name in $(svc_names); do
+        if [ "$reachable" = yes ]; then
+            state=$(svc_state "$name")
+        else
+            state=$(svc_state_from_files "$name")
+        fi
+        if [ "${1:-}" = --machine ]; then
+            echo "$name $state"
+        else
+            states="${states:+$states,}$name:${state% *}:${state#* }"
+        fi
+    done
+    if [ "${1:-}" = --machine ]; then
+        return 0
+    fi
+    svc_cli list "$states"
+}
+
+cmd_service_status() {
+    local state
+    svc_known "$1" || return 1
+    if service_prepare >/dev/null 2>&1; then
+        state=$(svc_state "$1")
+    else
+        state=$(svc_state_from_files "$1")
+    fi
+    svc_cli status "$1" "${state% *}" "${state#* }"
+}
+
+cmd_service_on() {
+    service_prepare || return 1
+    svc_checks || return 1
+    svc_known "$1" || return 1
+    if svc_enabled "$1" && svc_active "$1"; then
+        echo "The service \"$1\" is already on."
+        return 0
+    fi
+    svc_cli prepare "$1" || return 1
+    svc_launch "$1" || return 1
+    echo "The service \"$1\" is on."
+}
+
+# A service whose folder is gone (removed by an update) can still be turned off.
+cmd_service_off() {
+    local code=0
+    service_prepare || return 1
+    if ! svc_installed "$1" && ! svc_enabled "$1"; then
+        svc_known "$1"
+        return 1
+    fi
+    if ! svc_off "$1"; then
+        error "the service \"$1\" was not turned off."
+        return 1
+    fi
+    # What "on" added for Olaf is taken away: the skill, the scheduled activities.
+    svc_cli release "$1" || code=1
+    echo "The service \"$1\" is off."
+    return "$code"
+}
+
+cmd_service_restart() {
+    service_prepare || return 1
+    svc_checks || return 1
+    svc_known "$1" || return 1
+    if ! svc_enabled "$1"; then
+        error "the service \"$1\" is off. Turn it on with: $ID service on $1"
+        return 1
+    fi
+    svc_cli prepare "$1" || return 1
+    svc_launch "$1" || return 1
+    echo "The service \"$1\" was restarted."
+}
+
+# cmd_service COMMAND [NAME] [ARGS...]
+cmd_service() {
+    local command="${1:-list}" name="${2:-}"
+    case "$command" in
+        status|on|off|restart)
+            # The name becomes part of the name of a unit and of a path.
+            if ! valid_service_name "$name"; then
+                if [ -z "$name" ]; then
+                    error "use: $ID service $command NAME"
+                else
+                    error "there is no service \"$name\". List the services with: $ID service"
+                fi
+                return 1
+            fi
+            ;;
+    esac
+    case "$command" in
+        list)
+            case "$name" in
+                ''|--machine) cmd_service_list "$name" ;;
+                *)
+                    error "unknown option for service list: $name"
+                    return 1
+                    ;;
+            esac
+            ;;
+        status)  cmd_service_status "$name" ;;
+        on)      cmd_service_on "$name" ;;
+        off)     cmd_service_off "$name" ;;
+        restart) cmd_service_restart "$name" ;;
+        settings|set|log|help|-h|--help)
+            svc_cli "$@"
+            ;;
+        *)
+            error "use: $ID service [list|status|on|off|restart|settings|set|log|help]"
+            return 1
+            ;;
+    esac
+}
+
 # --- Dispatch ----------------------------------------------------------------
 
 case "${1:-help}" in
@@ -943,8 +1158,16 @@ case "${1:-help}" in
     schedule)  shift; cmd_schedule "$@" ;;
     send)      shift; cmd_send "$@" ;;
     dashboard) cmd_dashboard "${2:-}" ;;
+    service)   shift; cmd_service "$@" ;;
     help|-h|--help) usage ;;
     *)
+        # The name of an installed service: the rest goes to its own command.
+        if svc_installed "$1"; then
+            name="$1"
+            shift
+            svc_cli run "$name" "$@"
+            exit $?
+        fi
         echo "Unknown command: $1" >&2
         echo >&2
         usage

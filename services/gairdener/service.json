@@ -1,0 +1,52 @@
+{
+  "id": "gairdener",
+  "name": "Gairdener",
+  "summary": "Plant care: soil sensors, battery and an irrigation valve on small devices in the garden or on the balcony.",
+  "version": "1.0.0",
+  "start": "server.js",
+  "command": "cli.js",
+  "page": true,
+  "skill": true,
+  "settings": [
+    { "key": "ADDRESS", "label": "Address for the devices", "type": "address", "default": "0.0.0.0",
+      "help": "The address of this computer on which the devices connect. 0.0.0.0 means every network this computer is connected to." },
+    { "key": "PORT", "label": "Port for the devices", "type": "port", "default": 1883,
+      "help": "The port on which the devices connect. It is the standard MQTT port: change it only if another program uses it." },
+    { "key": "DISCOVERY", "label": "Let new devices find this computer", "type": "yesno", "default": "yes",
+      "help": "A device that is being set up asks on the local network where this computer is, and the service answers. With no, the address of this computer is typed on the setup page of the device." },
+    { "key": "LATITUDE", "label": "Latitude", "type": "decimal", "min": -90, "max": 90, "optional": true, "unit": "degrees",
+      "help": "For the weather forecast, with a point for the decimals, such as 48.86. Empty: no forecast. The position is sent to the weather service rounded to two decimals." },
+    { "key": "LONGITUDE", "label": "Longitude", "type": "decimal", "min": -180, "max": 180, "optional": true, "unit": "degrees",
+      "help": "For the weather forecast, such as 2.35. Empty: no forecast." },
+    { "key": "AUTONOMY", "label": "Who decides a watering", "type": "choice", "default": "ask",
+      "options": [
+        { "value": "ask", "label": "Olaf proposes and waits for your OK" },
+        { "value": "auto", "label": "Olaf waters on its own, within the limits, and reports" }
+      ],
+      "help": "The limits below apply in both cases." },
+    { "key": "MAX_DOSE_SECONDS", "label": "Longest single watering", "type": "integer", "min": 1, "max": 3600, "default": 120, "unit": "seconds",
+      "help": "No opening of a valve lasts longer than this, whoever asks for it." },
+    { "key": "MAX_DAILY_SECONDS", "label": "Most watering per device per day", "type": "integer", "min": 1, "max": 86400, "default": 600, "unit": "seconds",
+      "help": "The sum of the waterings of one device in one day cannot exceed this." },
+    { "key": "MIN_INTERVAL_MINUTES", "label": "Shortest time between two waterings", "type": "integer", "min": 0, "max": 1440, "default": 30, "unit": "minutes",
+      "help": "A device is not watered again before this time has passed since its previous watering. 0: no minimum." },
+    { "key": "MIN_BATTERY_MV", "label": "Lowest battery voltage for a watering", "type": "integer", "min": 0, "max": 5000, "default": 3300, "unit": "millivolts",
+      "help": "Below this voltage the valve is not opened and the low battery is reported. 0: no check." },
+    { "key": "SILENT_MINUTES", "label": "Silence before a device is reported", "type": "integer", "min": 5, "max": 1440, "default": 30, "unit": "minutes",
+      "help": "A device that sends nothing for this long is reported to Olaf." },
+    { "key": "REPORT", "label": "What is reported to Olaf", "type": "choice", "default": "problems",
+      "options": [
+        { "value": "problems", "label": "Problems only" },
+        { "value": "all", "label": "Problems and every watering" }
+      ],
+      "help": "Olaf passes on to you what it judges useful." },
+    { "key": "KEEP_DAYS", "label": "Days of readings kept", "type": "integer", "min": 0, "max": 3650, "default": 365, "unit": "days",
+      "help": "Older readings are deleted. 0: keep everything." }
+  ],
+  "activities": [
+    { "id": "gairdener-morning", "name": "Gairdener morning review", "when": "0 6 * * *",
+      "text": "Morning review of the plants: follow the section \"Morning review\" of the gairdener skill." },
+    { "id": "gairdener-evening", "name": "Gairdener evening check", "when": "0 19 * * *",
+      "text": "Evening check of the plants: follow the section \"Evening check\" of the gairdener skill." }
+  ]
+}

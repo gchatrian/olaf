@@ -5,7 +5,9 @@
 # Stops Olaf and removes autostart (scheduled task or shortcut in the Startup folder),
 # the nightly job, the web dashboard (if it is on) and the command
 # %USERPROFILE%\.local\bin\<ID>.cmd.
-# The working folder is NOT touched: journal, memory, rules and settings stay in place.
+# The working folder is kept: journal, memory, rules, settings and the data of the
+# services stay in place. A service that was on is turned off as "olaf service off"
+# does: the rules it gave to Olaf are removed and its scheduled activities are disabled.
 
 param(
     [string]$Dir = '',
@@ -27,7 +29,7 @@ if ($Help) {
     Write-Host '             (default: the ID in olaf.conf, otherwise olaf)'
     Write-Host '  -Help      show this help'
     Write-Host ''
-    Write-Host 'The working folder (journal, memory, rules) is not touched.'
+    Write-Host 'The working folder (journal, memory, rules, settings, data of the services) is kept.'
     exit 0
 }
 
@@ -65,7 +67,37 @@ if ($hasConf -and $conf['ID'] -ne $Id) {
     }
 }
 
-# 2. Scheduled tasks and shortcut.
+# 2. The services that are on: each one is stopped and its scheduled task removed, then
+#    what "olaf service on" added for Olaf is taken away (when the working folder
+#    belongs to this ID and Bun is there).
+$ownFolder = (-not $hasConf -or $conf['ID'] -eq $Id)
+$serviceNames = @(Get-OlafServiceCandidates $Dir)
+$serviceNames += @(Get-OlafServiceFolders (Join-Path $repo 'services') -WithManifest)
+Add-OlafProcessPath
+$bun = Find-OlafExecutable 'bun'
+foreach ($serviceName in @(Get-OlafSortedNames $serviceNames)) {
+    $taskName = Get-OlafServiceTaskName $Id $serviceName
+    if ($null -eq (Get-OlafTask $taskName)) { continue }
+    if ($ownFolder -and -not (Stop-OlafServiceLauncher $Dir $Id $serviceName)) {
+        $failures++
+        Write-Host "Error: the service `"$serviceName`" was not stopped."
+        Write-Host $adminHint
+    }
+    try {
+        if (Unregister-OlafTask $taskName) { Write-Host "  [removed] scheduled task `"$taskName`"" }
+    } catch {
+        $failures++
+        Write-Host "Error: cannot remove the scheduled task `"$taskName`": $($_.Exception.Message)"
+        Write-Host $adminHint
+        continue
+    }
+    if (-not $ownFolder -or $null -eq $bun) { continue }
+    if (-not (Test-Path -LiteralPath (Get-OlafServiceCli $Dir) -PathType Leaf)) { continue }
+    $released = Invoke-OlafServiceCli -Bun $bun -Dir $Dir -Arguments @('release', $serviceName)
+    foreach ($r in $released.Lines) { Write-Host "  [note]    $r" }
+}
+
+# 3. Scheduled tasks and shortcut.
 foreach ($name in @($Id, "$Id-nightly")) {
     try {
         if (Unregister-OlafTask $name) {
@@ -94,7 +126,7 @@ try {
     Write-Host "Error: cannot remove the shortcut in the Startup folder: $($_.Exception.Message)"
 }
 
-# 3. The olaf command. The .local\bin folder stays in the PATH: Claude Code uses it too.
+# 4. The olaf command. The .local\bin folder stays in the PATH: Claude Code uses it too.
 $cmdFile = Join-OlafPath $homeDir '.local' 'bin' ($Id + '.cmd')
 try {
     if (Test-Path -LiteralPath $cmdFile -PathType Leaf) {
@@ -115,8 +147,8 @@ if ($failures -gt 0) {
     Write-Host "Olaf `"$Id`" has been uninstalled."
 }
 Write-Host ''
-Write-Host "The working folder $Dir was NOT touched:"
-Write-Host 'it contains the journal, the compact memory, the rules and the settings.'
+Write-Host "The working folder $Dir was kept:"
+Write-Host 'it contains the journal, the compact memory, the rules, the settings and the data of the services.'
 Write-Host 'To delete it (this also deletes the journal), run:'
 Write-Host "  Remove-Item -Recurse -Force `"$Dir`""
 Write-Host 'The Telegram bot token (in %USERPROFILE%\.claude\channels\telegram\) and Claude Code were not touched.'

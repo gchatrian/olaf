@@ -5,14 +5,16 @@
 # Steps:
 #   1. checks the required programs (claude, bun);
 #   2. creates the working folder (default %USERPROFILE%\olaf), copies the scripts, the
-#      scheduler and the web dashboard, and creates from the templates ONLY the files
-#      that are missing (CLAUDE.md, olaf.conf, journal\recent.md...): existing files,
-#      journal included, are never overwritten;
+#      scheduler, the web dashboard and the services, and creates from the templates
+#      ONLY the files that are missing (CLAUDE.md, olaf.conf, journal\recent.md...):
+#      existing files, journal included, are never overwritten;
 #   3. registers autostart and the nightly job (scheduled tasks);
 #   4. creates the command %USERPROFILE%\.local\bin\<ID>.cmd (normally "olaf").
 # It does NOT start Olaf: run "olaf start" after connecting Telegram.
 # The web dashboard is copied but stays off until "olaf dashboard on"; if it is already
-# on, it is restarted with the new files.
+# on, it is restarted with the new files. The same holds for each service: off until
+# "olaf service on NAME", restarted with the new files if it is on. The data of the
+# services (the folder services\ of the working folder) is never touched.
 # Safe to run again at any time, for example to update the scripts.
 
 param(
@@ -32,7 +34,8 @@ $requiredFiles = @(
     (Join-Path (Join-Path 'windows' 'script') 'Common.ps1'),
     (Join-Path 'scheduler' 'scheduler.js'),
     (Join-Path 'dashboard' 'server.js'),
-    (Join-Path (Join-Path 'dashboard' 'public') 'index.html')
+    (Join-Path (Join-Path 'dashboard' 'public') 'index.html'),
+    (Join-Path (Join-Path 'services' 'lib') 'services.js')
 )
 foreach ($required in $requiredFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $repo $required) -PathType Leaf)) {
@@ -190,7 +193,9 @@ Write-Host ''
 # ----- 2. Working folder ------------------------------------------------------
 Write-Host "Working folder: $Dir"
 $newSchedule = -not (Test-Path -LiteralPath (Join-Path $Dir 'schedule') -PathType Container)
-foreach ($sub in @('', 'journal', (Join-Path 'journal' 'days'), 'schedule', 'script', 'log')) {
+# .claude\skills holds the rules a service gives to Olaf: it is there before the session
+# starts, so that the session notices the rules of a service turned on later.
+foreach ($sub in @('', 'journal', (Join-Path 'journal' 'days'), 'schedule', 'script', 'log', (Join-Path '.claude' 'skills'))) {
     $d = $Dir
     if ($sub -ne '') { $d = Join-Path $Dir $sub }
     if (-not (Test-Path -LiteralPath $d -PathType Container)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
@@ -198,7 +203,7 @@ foreach ($sub in @('', 'journal', (Join-Path 'journal' 'days'), 'schedule', 'scr
 
 # The scripts are always replaced with the repository version.
 $scriptSource = Join-Path (Join-Path $repo 'windows') 'script'
-$scripts = @('Common.ps1', 'start.ps1', 'nightly.ps1', 'olaf.ps1', 'dashboard.ps1')
+$scripts = @('Common.ps1', 'start.ps1', 'nightly.ps1', 'olaf.ps1', 'dashboard.ps1', 'run-service.ps1')
 foreach ($f in $scripts) {
     $destination = Join-OlafPath $Dir 'script' $f
     Copy-Item -LiteralPath (Join-Path $scriptSource $f) -Destination $destination -Force
@@ -237,6 +242,42 @@ foreach ($f in $dashboardFiles) {
 }
 Write-Host "  [copied]  script\dashboard\ ($(($dashboardFiles | ForEach-Object { $_.Replace('/', '\') }) -join ' '))"
 
+# A service that is on but is no longer part of Olaf is turned off first, while its
+# files are still there: the rules it gave to Olaf and its scheduled activities go
+# with it. Its data stays.
+$servicesSource = Join-Path $repo 'services'
+$servicesFolder = Join-OlafPath $Dir 'script' 'services'
+$repoServices = @(Get-OlafServiceFolders $servicesSource -WithManifest)
+$serviceProblems = $false
+foreach ($serviceName in @(Get-OlafServiceCandidates $Dir)) {
+    if ($repoServices -ccontains $serviceName) { continue }
+    $taskName = Get-OlafServiceTaskName $Id $serviceName
+    if ($null -eq (Get-OlafTask $taskName)) { continue }
+    $removed = Stop-OlafServiceLauncher $Dir $Id $serviceName
+    if ($removed) {
+        try { $null = Unregister-OlafTask $taskName } catch { $removed = $false }
+    }
+    if (-not $removed) {
+        $serviceProblems = $true
+        Write-Host "  [missing] the service `"$serviceName`" is no longer part of Olaf, but it could not be turned off"
+        continue
+    }
+    if (Test-Path -LiteralPath (Get-OlafServiceCli $Dir) -PathType Leaf) {
+        $null = Invoke-OlafServiceCli -Bun $prerequisites['bun'] -Dir $Dir -Arguments @('release', $serviceName)
+    }
+    Write-Host "  [removed] service `"$serviceName`": it is no longer part of Olaf and was turned off"
+}
+
+# The services: the shared library and one folder for each service (same for every
+# platform). The copy mirrors the repository: what is no longer there is removed. The
+# data of the services is elsewhere (the folder services\ of the working folder) and
+# is never touched. The library loads ..\..\scheduler\schedule.js: the folders sit
+# side by side under script\.
+Copy-OlafTree -Source $servicesSource -Destination $servicesFolder
+$serviceNames = @(Get-OlafServiceNames $Dir)
+if ($serviceNames.Count -eq 0) { $serviceNames = @('none') }
+Write-Host "  [copied]  script\services\ ($($serviceNames -join ' '))"
+
 # The user files are created only if missing.
 $template = Join-Path $repo 'template'
 $toCreate = @(
@@ -268,6 +309,10 @@ $rules = ''
 try { $rules = Read-OlafText (Join-Path $Dir 'CLAUDE.md') } catch { $rules = '' }
 if ($rules -notmatch '(?m)^# Scheduled activities') {
     Write-Host '  [note]    CLAUDE.md has no rules for scheduled activities: see the usage guide to add them.'
+}
+# The same for rules written before the services existed.
+if ($rules -notmatch '(?m)^# Services') {
+    Write-Host '  [note]    CLAUDE.md has no rules for services: see the usage guide to add them.'
 }
 $conf = Read-OlafConf $Dir
 Write-Host ''
@@ -333,6 +378,35 @@ if ($null -ne (Get-OlafTask "$Id-dashboard")) {
         Write-Host "              $Id dashboard restart"
     }
 }
+# A service is registered only by "olaf service on". Each one that is on is prepared
+# again (a new version may bring new settings, rules for Olaf or scheduled
+# activities), its task is registered again and it is restarted, so that it runs the
+# new files.
+foreach ($serviceName in @(Get-OlafServiceNames $Dir)) {
+    if (-not (Test-OlafServiceOn $Id $serviceName)) { continue }
+    $restarted = $false
+    $taskError = $null
+    $prepared = Invoke-OlafServiceCli -Bun $prerequisites['bun'] -Dir $Dir -Arguments @('prepare', $serviceName)
+    foreach ($r in $prepared.Errors) { Write-Host "  $r" }
+    if ($prepared.Code -eq 0) {
+        $taskError = Register-OlafServiceTask -Id $Id -Dir $Dir -Name $serviceName -Elevated:$Admin
+        if ($null -eq $taskError) {
+            $linesBefore = Get-OlafLineCount (Get-OlafServiceLog $Dir $serviceName)
+            $since = Get-Date
+            $taskError = Start-OlafServiceLauncher -Dir $Dir -Id $Id -Name $serviceName
+            if ($null -eq $taskError) { $restarted = Wait-OlafService -Dir $Dir -Name $serviceName -Since $since -SkipLines $linesBefore }
+        }
+    }
+    if ($restarted) {
+        Write-Host "  [ok]      service `"$serviceName`" restarted with the new files"
+    } else {
+        $autostartProblems = $true
+        if ($null -ne $taskError) { Write-Host "  [missing] scheduled task `"$(Get-OlafServiceTaskName $Id $serviceName)`": $taskError" }
+        Write-Host "  [missing] the service `"$serviceName`" did not restart: run"
+        Write-Host "              $Id service restart $serviceName"
+    }
+    foreach ($r in $prepared.Lines) { Write-Host "  [note]    $r" }
+}
 Write-Host ''
 
 # ----- 4. The olaf command ----------------------------------------------------
@@ -367,7 +441,7 @@ if ($isUpdate) {
     Write-Host 'Installation complete. Olaf is NOT running yet.'
 }
 if ($Admin) { Write-Host 'Olaf will run with administrator privileges.' }
-if ($autostartProblems) { Write-Host 'Warning: some steps failed: see the lines marked [missing] above.' }
+if ($autostartProblems -or $serviceProblems) { Write-Host 'Warning: some steps failed: see the lines marked [missing] above.' }
 if ($running) {
     $window = 'a PowerShell window'
     if ($newTerminal) { $window = 'a new PowerShell window' }

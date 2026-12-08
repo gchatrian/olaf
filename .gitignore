@@ -9,3 +9,7 @@ Thumbs.db
 .env
 *.env
 .credentials.json
+
+# Left behind by Python tools run on the firmware
+__pycache__/
+*.pyc

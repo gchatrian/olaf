@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Gairdener</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="loading">
+
+<header>
+  <div class="brand">
+    <span class="logo" aria-hidden="true">G</span>
+    <span class="title">Gairdener</span>
+    <span class="tag" id="version" hidden></span>
+  </div>
+  <div class="head-right">
+    <span id="link" class="pill" role="status">Loading</span>
+    <a class="button" href="/">Dashboard</a>
+  </div>
+</header>
+
+<nav id="tabs" aria-label="Sections">
+  <button type="button" data-tab="garden" class="active" aria-current="true">Garden</button>
+  <button type="button" data-tab="journal">Journal</button>
+  <button type="button" data-tab="devices">Devices</button>
+  <button type="button" data-tab="notes">Garden notes</button>
+</nav>
+
+<main>
+  <div id="problem" class="banner bad" role="alert" hidden></div>
+
+  <article id="stopped" class="card" hidden>
+    <h2 id="stopped-title">Gairdener is not running</h2>
+    <p id="stopped-text"></p>
+    <p>Turn it on in the Services section of the dashboard, or with this command on Olaf's computer:</p>
+    <pre class="output">olaf service on gairdener</pre>
+    <p class="hint">This page keeps trying, and shows the garden as soon as the service answers.</p>
+  </article>
+
+  <p id="loading" class="hint">Loading the garden&hellip;</p>
+
+  <section id="tab-garden" aria-label="Garden">
+    <article class="card overview" aria-label="Overview">
+      <div class="facts">
+        <div class="fact">
+          <h3>Devices</h3>
+          <p class="fact-main" id="ov-devices"></p>
+          <p class="hint" id="ov-devices-more"></p>
+        </div>
+        <div class="fact">
+          <h3>Weather</h3>
+          <p class="fact-main" id="ov-weather"></p>
+          <p class="hint" id="ov-weather-more"></p>
+        </div>
+        <div class="fact">
+          <h3>Limits</h3>
+          <p class="fact-main" id="ov-limits"></p>
+          <p class="hint" id="ov-limits-more"></p>
+        </div>
+        <div class="fact">
+          <h3>Who decides a watering</h3>
+          <p class="fact-main" id="ov-autonomy"></p>
+          <p class="hint" id="ov-autonomy-more"></p>
+        </div>
+      </div>
+      <p class="hint settings-pointer">The limits, who decides and the position for the weather are settings of the service:
+        change them in the dashboard, section Services, Settings of "Gairdener".</p>
+    </article>
+
+    <article id="no-device" class="card" hidden>
+      <h2>No device yet</h2>
+      <p>A device is a small board with soil moisture sensors, a battery and a valve. Add one here: the page gives
+        you a code, and the device asks for it on its own setup page, with the name of your Wi-Fi network. Nothing
+        has to be copied into a file.</p>
+      <p class="hint">How to build a device and put the firmware on it is described in the firmware guide of Gairdener.</p>
+      <div class="actions">
+        <button type="button" class="primary" id="add-first" data-key="add-first">Add a device</button>
+      </div>
+    </article>
+
+    <div id="device-cards"></div>
+  </section>
+
+  <section id="tab-journal" aria-label="Journal" hidden>
+    <article class="card">
+      <div class="card-head">
+        <h2>Journal</h2>
+      </div>
+      <p class="hint lead">What happened: waterings, refusals, alerts, plans, changes to the devices, and the notes
+        written by you or by Olaf.</p>
+      <form id="note-form" class="note-form" novalidate>
+        <label for="note-text">Add a note</label>
+        <div class="note-row">
+          <input type="text" id="note-text" maxlength="500" autocomplete="off">
+          <label for="note-device" class="visually-hidden">About</label>
+          <select id="note-device">
+            <option value="">The whole garden</option>
+          </select>
+          <button type="submit" id="note-add">Add note</button>
+        </div>
+        <p id="note-message" class="message bad" role="alert" hidden></p>
+      </form>
+      <div id="journal-list" class="journal"></div>
+      <div class="actions">
+        <button type="button" id="journal-more">Show the last 7 days</button>
+        <span id="journal-count" class="hint" role="status"></span>
+      </div>
+    </article>
+  </section>
+
+  <section id="tab-devices" aria-label="Devices" hidden>
+    <article class="card">
+      <div class="card-head">
+        <h2>Devices</h2>
+        <button type="button" class="primary" id="add-device" data-key="add-device">Add a device</button>
+      </div>
+      <p class="hint lead" id="broker-line"></p>
+      <div id="manage-list" class="list"></div>
+      <p class="hint">Removing a device leaves its readings on disk. How to build a device and put the firmware on it
+        is described in the firmware guide of Gairdener.</p>
+    </article>
+  </section>
+
+  <section id="tab-notes" aria-label="Garden notes" hidden>
+    <form id="garden-form" class="card form" novalidate>
+      <div class="card-head">
+        <h2><label for="garden-text">Garden notes</label></h2>
+        <span class="tag">services/gairdener/garden.md</span>
+      </div>
+      <p class="hint lead">Olaf reads these notes before every decision about watering. Write here what the sensors
+        cannot tell: where each device is, whether rain reaches its plants, how much water its valve gives, and
+        when you prefer the watering.</p>
+      <textarea id="garden-text" spellcheck="false" aria-describedby="garden-message"></textarea>
+      <div class="actions">
+        <button type="submit" class="primary" id="garden-save">Save</button>
+        <button type="button" id="garden-reload">Reload</button>
+        <span id="garden-message" class="message" role="status"></span>
+      </div>
+    </form>
+  </section>
+</main>
+
+<footer><span id="updated"></span></footer>
+
+<script src="/service-kit.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

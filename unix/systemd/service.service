@@ -1,0 +1,22 @@
+# Template of the systemd user unit for one of Olaf's services (the optional
+# additions under script/services/).
+# "olaf service on NAME" copies it to
+# ~/.config/systemd/user/{{ID}}-service-{{NAME}}.service, replacing {{ID}}, {{DIR}}
+# and {{NAME}}, and enables it; "olaf service off NAME" removes it.
+#
+# Restart=on-failure: the process exits with 0 when it cannot start because of how
+# it is configured or installed (a setting that is not valid, a missing file), so
+# it is not relaunched in a loop; after a crash it is relaunched.
+
+[Unit]
+Description=Olaf ({{ID}}) - service {{NAME}}
+
+[Service]
+Type=simple
+WorkingDirectory={{DIR}}
+ExecStart={{DIR}}/script/run-service.sh {{NAME}}
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target

@@ -30,6 +30,7 @@ The conventions are those of [Using Olaf](usage.md). Olaf's folder is `~/olaf` o
 - [14. Reporting a problem](#14-reporting-a-problem)
 - [15. The web dashboard](#15-the-web-dashboard)
 - [16. Scheduled activities](#16-scheduled-activities)
+- [17. Services](#17-services)
 
 ## Standard diagnostics
 
@@ -50,6 +51,7 @@ The command summarizes the state of the installation. On Linux and macOS, read t
 | `Telegram token:` | `configured` | `missing`: see [section 1](#1-olaf-does-not-reply-on-telegram), item C. |
 | `Telegram plugin:` | `enabled in this folder` | `not enabled`: see [section 1](#1-olaf-does-not-reply-on-telegram), item D. |
 | `Dashboard:` | `off`, or `on - ` followed by the address of the web dashboard | `on, but not running (see log/dashboard.log)`: go to [section 15](#15-the-web-dashboard). |
+| `Service <name>:`, one row for each service that is on; no row when no service is on | `on, running` | `on, but not running (see log/service-<name>.log)`: go to [section 17](#17-services). |
 
 On Windows the row `Window:` replaces `tmux session:`. Read the rows as follows.
 
@@ -64,10 +66,11 @@ On Windows the row `Window:` replaces `tmux session:`. Read the rows as follows.
 | `Telegram token:` | `configured` | `missing`: see [section 1](#1-olaf-does-not-reply-on-telegram), item C. |
 | `Telegram plugin:` | `enabled in this folder` | `not enabled`: see [section 1](#1-olaf-does-not-reply-on-telegram), item D. |
 | `Dashboard:` | `off`, or `on - ` followed by the address of the web dashboard | `on, but not running (see log\dashboard.log)`: go to [section 15](#15-the-web-dashboard). |
+| `Service <name>:`, one row for each service that is on; no row when no service is on | `on, running` | `on, but not running (see log\service-<name>.log)`: go to [section 17](#17-services). |
 
 ### `olaf log`
 
-The command prints the last 40 lines of two logs: the service log (`log/service.log`), which records every start and exit of Claude, and the nightly log (`log/nightly.log`). Every line begins with a date and a time. The relevant lines are those that contain `ERROR` or `Warning`, and those reporting several times in a row that Claude exited. Two more blocks follow once the corresponding log has content: the log of the scheduled activities (`log/schedule.log`, see [section 16](#16-scheduled-activities)) and the log of the web dashboard (`log/dashboard.log`, see [section 15](#15-the-web-dashboard)).
+The command prints the last 40 lines of two logs: the service log (`log/service.log`), which records every start and exit of Claude, and the nightly log (`log/nightly.log`). Every line begins with a date and a time. The relevant lines are those that contain `ERROR` or `Warning`, and those reporting several times in a row that Claude exited. Two more blocks follow once the corresponding log has content: the log of the scheduled activities (`log/schedule.log`, see [section 16](#16-scheduled-activities)) and the log of the web dashboard (`log/dashboard.log`, see [section 15](#15-the-web-dashboard)). The logs of the services are not part of this output: read them with `olaf service log <name>` (see [section 17](#17-services)).
 
 ### `olaf show`
 
@@ -94,10 +97,11 @@ Wait one minute and write to the bot again.
 | `Warning: the service started but the session has not appeared yet.` (Windows: `Warning: the start was requested but the loop has not appeared yet.`) | Wait 30 seconds (on macOS a restart can take that long) and run `olaf status`. If Olaf is still stopped, read `olaf log`. |
 | `Error: Olaf was not stopped.` (on macOS preceded by `Error: launchctl could not stop …`) | Olaf is still running. Wait a few seconds and repeat `olaf stop`. On macOS, run it from the Terminal of the Mac itself, not over a remote connection. |
 | `Error: launchctl could not load …` (macOS) | The command must be run from the Terminal of the Mac, with your user logged in to the desktop. Also check that the item for Olaf (it can be listed as `bash`) is enabled under **Allow in the Background** in **System Settings > General > Login Items** (**Login Items & Extensions** on recent versions of macOS). |
-| `Error: Olaf was not stopped.`, `Error: cannot start the scheduled task "olaf": …` or another error of `olaf autostart`, `olaf nightly` or `olaf dashboard`, followed by a line that begins with `Olaf runs as administrator:` (Windows) | Olaf is installed with administrator privileges: the command must be run from a PowerShell window opened as administrator. See [section 11](#11-olaf-reports-that-it-lacks-administrator-privileges). |
+| `Error: Olaf was not stopped.`, `Error: cannot start the scheduled task "olaf": …` or another error of `olaf autostart`, `olaf nightly`, `olaf dashboard` or `olaf service`, followed by a line that begins with `Olaf runs as administrator:` (Windows) | Olaf is installed with administrator privileges: the command must be run from a PowerShell window opened as administrator. See [section 11](#11-olaf-reports-that-it-lacks-administrator-privileges). |
 | `Error: the nightly job reported errors: …` | Go to [section 10](#10-the-compact-memory-is-not-updated). |
 | An error that mentions the dashboard | Go to [section 15](#15-the-web-dashboard). |
 | An error of `olaf schedule` or `olaf send`, or the message `Olaf is not ready to receive messages …` | Go to [section 16](#16-scheduled-activities). |
+| An error of `olaf service`, or of the command of a service (`olaf <name> ...`) | Go to [section 17](#17-services). |
 
 ## 1. Olaf does not reply on Telegram
 
@@ -524,6 +528,7 @@ When asking for help (for example on the Issues page of the project's repository
 - the step of the guide you had reached, the command you ran and the exact text of the error, copied rather than paraphrased;
 - the output of `olaf status`;
 - the relevant lines of `olaf log`;
+- for a problem with a service, the output of `olaf service status <name>` and the relevant lines of `olaf service log <name>`;
 - the output of `claude --version`.
 
 > **Warning:** Never paste any of the following, anywhere:
@@ -639,7 +644,7 @@ Sign in again. If none of the cases applies, read the dashboard log: a line `lis
 | `CLAUDE.md cannot be empty.` (or the same message for `script/compaction-prompt.md`) | An empty document is not saved. |
 | `The text is too long (the limit is 256 KB).` | Shorten the text. |
 | `CLAUDE.md was not found in the working folder.` (or the same message for `script/compaction-prompt.md`) | The file is missing from Olaf's folder. Run the installer again: it creates the missing file from the original and does not touch the others. |
-| `The value of <KEY> is not valid.` | The value entered for that setting was refused and nothing was saved. The accepted values are in section 5.4 of [The web dashboard](dashboard.md). |
+| `The value of <KEY> is not valid.` | The value entered for that setting was refused and nothing was saved. The accepted values are in section 5.5 of [The web dashboard](dashboard.md). |
 | A message about a scheduled activity, for example `An activity with the ID "<id>" already exists. Choose another ID.` or `The activity "<id>" was changed in the meantime, by Olaf or from a terminal. Reload the list, then make your change again.` | The messages of the **Schedule** section are listed, with their remedies, in section 5.3 of [The web dashboard](dashboard.md). |
 | `Request refused.` or `Request refused: it comes from another site.` | The request did not come from the dashboard's own page. Reload the page in the browser and repeat. If the dashboard is reached through a proxy or another program that rewrites the address, open it directly at the address shown by `olaf dashboard`. |
 | `Internal error: see log/dashboard.log.` | An unexpected error. Read the last lines of the dashboard log (`olaf log`), run `olaf dashboard restart`, and repeat. |
@@ -789,3 +794,180 @@ Olaf saves an activity only after you have confirmed it. Look at the chat: if Ol
 ### An activity you did not create is in the list, or a request you did not schedule was carried out
 
 Treat it as a security incident. Turn the activity off with `olaf schedule off <id>`, read its request with `olaf schedule show <id>`, and follow the incident response in [Security](security.md): the dashboard log shows whether the activity was created from the dashboard, and the journal whether Olaf created it.
+
+## 17. Services
+
+This section applies to the services, the optional additions to Olaf ([Services](services.md)). The problems that belong to one service, such as its devices, are covered in the guide of that service; for the service included today, see [Gairdener](gairdener.md).
+
+Start with these two commands, in a terminal on Olaf's computer, where `<name>` is the name of the service as listed by `olaf service`:
+
+```bash
+olaf service status <name>
+```
+
+```bash
+olaf service log <name>
+```
+
+The first command shows whether the service is on, whether its process is running and whether its settings are valid. The second prints the last 40 lines of the log of the service (`log/service-<name>.log` in Olaf's folder), where the process records why it could not start. The messages are quoted as they appear on Linux; on Windows the paths in them are written with `\`.
+
+| In `olaf service status <name>` | Normal value | Any other value |
+|---|---|---|
+| `State:` | `on, running`; `off` for a service you do not use | `on, but not running (see log/service-<name>.log)`: see [A service does not start, or is on but not running](#a-service-does-not-start-or-is-on-but-not-running). |
+| `Settings:` | the path of the settings file; `default values (the file is created when the service is turned on)` before the first use | `not valid:` followed by one or more keys: see [A setting is refused](#a-setting-is-refused). |
+
+### A service does not start, or is on but not running
+
+`olaf service on` or `olaf service restart` ended with one of the messages below, or `olaf service` shows the service as `on, not running`.
+
+| Message of the command | Cause and action |
+|---|---|
+| `Error: the setting <KEY> is not valid.` followed by the reason | A value in the settings file is not accepted, and nothing was started. See [A setting is refused](#a-setting-is-refused). |
+| `Error: the program "<program>" was not found. It is required` followed by the purpose | The service needs a program that is not installed, or that is not in the PATH. Install it as described in the guide of the service, open a new terminal, and repeat the command. |
+| `Error: the file <path> is missing: run the installer again.` | The files of the service are incomplete. Run the installer again (section 11 of [Using Olaf](usage.md)). It deletes nothing. |
+| `Error: the service "<name>" did not start. Last lines of log/service-<name>.log:` followed by those lines | The process was started and did not report `ready.` within 30 seconds. Find the reason in the lines printed, with the table below. The service stays on: after correcting the cause, run `olaf service restart <name>`. |
+| `Error: could not start the service "<name>".` (Linux and macOS) | systemd or launchd refused to start the process; its own message is printed above the error. On Linux, run the command logged in directly as the user who installed Olaf, not after `su`. On macOS, run it from the Terminal of the Mac, with your user logged in to the desktop. |
+| `Error: cannot register the scheduled task "olaf-service-<name>":` or `Error: cannot start the scheduled task "olaf-service-<name>":` followed by the reason, or `Error: the copy that is running could not be stopped` (Windows) | The Task Scheduler refused the operation, or a process of the service could not be ended. If a line that begins with `Olaf runs as administrator:` follows, repeat the command from a PowerShell window opened as administrator. |
+
+Lines in the log of the service. Each is preceded by the date, the time and the name of the service.
+
+| Line in `log/service-<name>.log` | Cause and action |
+|---|---|
+| `the setting <KEY> is not valid: it must be …, not starting.` | A value in the settings file is not accepted. See [A setting is refused](#a-setting-is-refused), then run `olaf service restart <name>`. |
+| `another process of this service is already running, not starting.` | The previous process of the service had not ended yet. Wait one minute and run `olaf service restart <name>`. |
+| `Bun not found, not starting.` | Bun is not installed, or it is not found by the service. Repeat the step of the installation guide that installs Bun, then run `olaf service restart <name>`. |
+| A line that names a file and ends with `not found (run install.sh again), not starting.` or `is missing (run the installer again), not starting.` (Windows: `run install.ps1 again`) | The files of the services are missing from Olaf's folder. Run the installer again (section 11 of [Using Olaf](usage.md)), then run `olaf service restart <name>`. |
+| `the service "<name>" is not valid:` followed by a reason and by `not starting.` | The file `service.json` of the service is damaged. Run the installer again. |
+| `there is no service "<name>".` followed by `not starting.` | The service is on, but it is no longer among the files of Olaf. Turn it off with `olaf service off <name>`. |
+| `olaf.conf missing, not starting.` (Windows) | The settings file of Olaf is no longer in Olaf's folder. See the table [Errors printed by the `olaf` command](#errors-printed-by-the-olaf-command). |
+| Another line that ends with `not starting.` | The service found a condition in which it cannot work, stated in the line: for example a port that another program is using. The guide of the service lists these lines. Correct the cause, then run `olaf service restart <name>`. |
+| `stopped by an error:` followed by an error and by lines that begin with `at` | The program of the service ended unexpectedly. The system starts it again by itself. If the line repeats, report it as described in [section 14](#14-reporting-a-problem), with these lines. |
+| `the process ended with code <number>; relaunching it in 15 seconds.` (Windows) | The same as the previous row. After five short runs in a row the pause becomes 60 seconds. |
+
+**The service does not start after the computer restarts.** A service starts under the same conditions as Olaf: at boot on Linux, where "start at boot" must be enabled for your user, and at the login of your user on macOS and Windows. If Olaf does not start either, go to [section 7](#7-olaf-does-not-start-after-the-computer-restarts).
+
+**The log is empty, or the command prints `The service "<name>" has not written a log yet.`** The process never started. On Linux, read what systemd recorded:
+
+```bash
+journalctl --user -u olaf-service-<name> -n 30 --no-pager
+```
+
+On macOS, open the file `log/service-<name>.launchd.log` in Olaf's folder.
+
+### A setting is refused
+
+`olaf service set` answers `Error: the value is not valid.` followed by the reason, and saves nothing. The reason states what the setting accepts:
+
+| Reason | What to write |
+|---|---|
+| `A value is required.` | The setting cannot be left empty. |
+| `It must be a whole number between <min> and <max>.` | Digits only, without a unit and without decimals: `30`, not `30s` or `30.5`. |
+| `It must be a number between <min> and <max>, with a point for the decimals.` | `45.5`, not `45,5`. |
+| `It must be one of:` followed by the accepted values | One of those words, in lowercase as listed. |
+| `It must be yes or no.` | The word `yes` or the word `no`. |
+| `It must be a port number between 1024 and 65535.` | A port in that range. Lower ports require administrator privileges and are not accepted. |
+| `It must be an IPv4 address such as 192.168.1.10, or 0.0.0.0 for every network.` | Four numbers separated by points. A name such as `localhost` is not accepted. |
+| `It must be a time written as HH:MM, such as 07:30.` | The 24-hour clock, with two digits for the hour and two for the minutes. |
+| `It must be at most 200 characters.`, `It must be one line, without control characters.` | A shorter text on a single line; type it again if it was pasted from another program. |
+
+`olaf service settings <name>` describes every setting, and marks with `NOT VALID:` the ones whose value in the file is not accepted. A value that contains spaces must be enclosed in quotes in the command: `olaf service set <name> <KEY> "two words"`.
+
+Other messages:
+
+- `Error: "<KEY>" is not a setting of the service "<name>". List them with: olaf service settings <name>`. The key is misspelled. Keys are written in capital letters.
+- `Error: the setting <KEY> is not valid.` when turning the service on or restarting it. The value was written by hand in `services/<name>/settings.conf`. Correct it with `olaf service set <name> <KEY> <value>`, or delete the line in the file to return to the default value.
+- **The new value has no effect.** A service reads its settings when it starts: run `olaf service restart <name>`.
+
+### The page of a service does not open, or the Services section shows a problem
+
+This applies to the **Services** section of the web dashboard and to the pages of the services, at the address of the dashboard followed by `/services/<name>/`. For the dashboard itself, see [section 15](#15-the-web-dashboard).
+
+| Symptom | Cause and action |
+|---|---|
+| The address of the page of a service leads to the sign-in page | The pages of the services are shown to signed-in browsers only. Sign in, then select **Services** and **Open** on the card of the service. |
+| The card of the service has no **Open** button | The button is present only while the service is on, for a service that has a page. Turn the service on with its switch. |
+| The page opens and shows `The service is not running.` | The page obtains its data from the process of the service, which is off or not running. Go back to the dashboard: if the card reads **Off**, turn the service on; if it reads **Not running**, select **Log** and see [A service does not start, or is on but not running](#a-service-does-not-start-or-is-on-but-not-running). |
+| The page shows `The dashboard does not answer. Check that Olaf's computer is on and reachable.` | The browser no longer reaches the dashboard. See [The state cannot be read, or the dashboard does not answer](#the-state-cannot-be-read-or-the-dashboard-does-not-answer) in section 15. |
+| The browser shows `{"error":"Not found."}` | The address is not the one of a page: the name of the service is misspelled, or the service has no page. Open the page from the **Services** section. |
+| The card reads **Not running**, with the line `It is on, but its process is not running` | See [A service does not start, or is on but not running](#a-service-does-not-start-or-is-on-but-not-running). |
+| The card shows `The service does not start until this setting is corrected:` followed by the name of a setting | A value in the settings file is not accepted. Select **Settings**: the reason is written under the field. Correct it, select **Save**, then **Restart**. |
+| After the switch or **Restart**, the operation panel ends with **Failed** | The output in the panel is the one of `olaf service on`, `off` or `restart`: look the message up in [A service does not start, or is on but not running](#a-service-does-not-start-or-is-on-but-not-running). |
+| `Nothing was saved: correct the values that are not valid.` in the settings form | The reason is written under each field concerned: see [A setting is refused](#a-setting-is-refused). |
+| `The settings of "<name>" were changed in the meantime, by Olaf or from a terminal. Reload them, then make your change again.` | The settings file is no longer the one the form was opened with. Select **Discard changes**, which reads the file again, and repeat the change. |
+| `Another operation is still running. Wait for it to finish.` | Wait for the operation panel to show **Done** or **Failed**, then repeat. |
+| A notice that begins with `The state of the services could not be read:` | The `olaf` command did not answer the dashboard; its message follows. Run `olaf service` in a terminal and look the message up in [Errors of `olaf service` and of the command of a service](#errors-of-olaf-service-and-of-the-command-of-a-service). |
+| `The files of the services are missing from the script folder: run the installer again.` | The installation is incomplete. Run the installer again (section 11 of [Using Olaf](usage.md)). |
+| The dashboard has no **Services** section | The dashboard is running with files that precede the services. Update Olaf (section 11 of [Using Olaf](usage.md)), or run `olaf dashboard restart` if it was already updated. |
+
+### Olaf does not receive the events of a service
+
+Read the log of the service with `olaf service log <name>` and look for the event.
+
+| Line in the log | Cause and action |
+|---|---|
+| `event delivered to Olaf:` followed by the text | The event was typed into Olaf's session. See [An event was delivered, but nothing arrived on Telegram](#an-event-was-delivered-but-nothing-arrived-on-telegram). |
+| `event not delivered in time:` followed by the text | Olaf could not receive the event for as long as the event was kept, 6 hours unless the service sets another time: Olaf was stopped, or the computer was off or asleep. Check with `olaf status` that Olaf is running. The event is not delivered later; the state it reported is shown by the command of the service. |
+| `too many events, dropped:` followed by the text | The service had already sent 12 events in the last hour, which is the limit. Look for the cause of so many events in the guide of the service; a device that keeps crossing a threshold is the usual one. |
+| `event not delivered (<reason>):` followed by the text | The delivery failed five times. The reason is the message of the `olaf send` command: look it up in the table under [A run is reported as failed](#a-run-is-reported-as-failed) in section 16. |
+| `the events for Olaf could not be delivered:` followed by a reason | The file of the waiting events could not be read or written. Check that the disk is not full and that the folder `services/<name>` in Olaf's folder belongs to your user. |
+| No line about the event | The service did not send one. Check that it is running (`olaf service status <name>`), then read in its guide when it sends an event: a service reports a condition when it begins, not at every check, and an event that is waiting for Olaf to be ready is recorded only when it is delivered or dropped. |
+
+### An event was delivered, but nothing arrived on Telegram
+
+`delivered` means that the event was typed into Olaf's session. Open the session to see what happened next:
+
+```bash
+olaf show
+```
+
+The line of the event begins with `[Service event "<name>"]`. To leave the screen on Linux and macOS, press **Ctrl+b**, release, then press **d**. On Windows the command brings the Olaf window to the foreground: read it, then minimize it without closing it.
+
+- **Olaf is working on the event,** or on a task that came before it. Wait for it to finish.
+- **Olaf assessed the event and decided that nothing had to be reported.** The rules of a service can tell Olaf to act or to take note without writing to you. The journal of the day records what it did.
+- **Olaf does not treat the line as an event.** The rules in `CLAUDE.md` do not mention the services: add them as described under "Rules for services" in section 11 of [Using Olaf](usage.md), then run `olaf restart`.
+- **The session is waiting on a question.** Go to [section 9](#9-olafs-session-is-waiting-on-a-question).
+
+### Olaf does not follow the rules of a service
+
+Olaf answers that it does not know the service, does not use its command, or does not act as the guide of the service describes.
+
+1. **The service is off.** Olaf has the rules of a service only while it is on. Check with `olaf service`.
+2. **The rules are not in place.** While the service is on, the folder `.claude/skills/<name>` in Olaf's folder contains the file `SKILL.md`. If the folder is missing, run `olaf service restart <name>`: the command writes it again.
+3. **Another skill has the same name.** `olaf service on` and `olaf service restart` printed the line below. A folder `.claude/skills/<name>` that was not created by the service exists, and it was not replaced. Rename or remove that folder, then run `olaf service restart <name>`.
+
+   ```text
+   A skill named "<name>" already exists in .claude/skills and was not replaced: Olaf does not have the rules of this service.
+   ```
+
+4. **The rules in `CLAUDE.md` do not mention the services.** The installer reported `CLAUDE.md has no rules for services`. Add them as described under "Rules for services" in section 11 of [Using Olaf](usage.md), then run `olaf restart`.
+5. **Olaf was already running when the service was turned on, and still does not know it.** Run `olaf restart`: Olaf reads the rules of the services that are on when it starts.
+6. **The files of the rules were changed.** The folder is written again, with the original content, by `olaf service restart <name>`.
+
+### A scheduled activity of a service is missing, or does not run
+
+The activities of a service are created the first time it is turned on, and listed by `olaf schedule` with an ID that begins with the name of the service.
+
+- **`olaf service on` printed `The scheduled activities of this service were not created: the scheduler is not installed.`** The scheduler files are missing from Olaf's folder. Run the installer again (section 11 of [Using Olaf](usage.md)), then run `olaf service restart <name>`.
+- **The activity is listed as `off`.** The service is off, or you turned the activity off: `olaf service on` turns on again only the activities that `olaf service off` had turned off. Turn it on with `olaf schedule on <id>`.
+- **The activity is not in the list.** It was deleted. A service does not create again an activity that was deleted: create it with `olaf schedule add`, with the time and the request given in the guide of the service.
+- For everything else, go to [section 16](#16-scheduled-activities).
+
+### Errors of `olaf service` and of the command of a service
+
+| Message | Cause and action |
+|---|---|
+| `Unknown command: service` | The installed Olaf does not include the services. Update it as described in section 11 of [Using Olaf](usage.md). |
+| `Error: there is no service "<name>". List the services with: olaf service` | The name is not the one of an installed service. Read it in the first column of `olaf service`. |
+| `Error: use: olaf service <command> NAME`, with the command you typed | The name of the service is missing from the command. |
+| `Error: use: olaf service [list\|status\|on\|off\|restart\|settings\|set\|log\|help]` | The word after `service` is not one of the commands. `olaf service help` lists them. |
+| `Error: the service "<name>" is off. Turn it on with: olaf service on <name>` | `olaf service restart` was run on a service that is off. |
+| `Error: the service "<name>" was not turned off.` | The system could not stop the process. Repeat the command. On Windows, if a line that begins with `Olaf runs as administrator:` follows, repeat it from a PowerShell window opened as administrator. |
+| `Error: Bun not found (required by the services). Install it (see the installation guide) and retry.` | Repeat the step of the installation guide that installs Bun, open a new terminal, and try again. |
+| An error that names the file `cli.js` and ends with `run install.sh again.` (Windows: `run install.ps1 again.`) | The files of the services are missing from Olaf's folder. Run the installer again. |
+| An error that names a file in `~/.config/systemd/user` and ends with `already exists and does not belong to the service "<name>".` (Linux) | A systemd unit with the name that Olaf uses for the service exists and was not created by Olaf. Move that file elsewhere, then repeat the command. |
+| `Error: the service "<name>" has no command of its own.` | `olaf <name>` was run for a service that has no command. Its guide says how it is used. |
+| `Error: The service is not running.`, or a message of the service that says it is not running | The command of a service asks its running process. Turn the service on with `olaf service on <name>`; if it is on, see [A service does not start, or is on but not running](#a-service-does-not-start-or-is-on-but-not-running). |
+
+### A service you did not turn on is on
+
+Treat it as a security incident. Turn the service off with `olaf service off <name>` and follow the incident response in [Security](security.md): the dashboard log shows whether the service was turned on from the dashboard, and the journal whether Olaf turned it on.

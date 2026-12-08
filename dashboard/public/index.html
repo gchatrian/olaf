@@ -37,6 +37,7 @@
   <nav id="tabs" aria-label="Sections">
     <button type="button" data-tab="overview" class="active">Overview</button>
     <button type="button" data-tab="schedule">Schedule</button>
+    <button type="button" data-tab="services">Services</button>
     <button type="button" data-tab="settings">Settings</button>
     <button type="button" data-tab="rules">Rules</button>
     <button type="button" data-tab="journal">Journal</button>
@@ -248,6 +249,29 @@
           <button type="submit" class="primary">Save</button>
           <button id="activity-cancel" type="button" class="quiet">Cancel</button>
           <span id="activity-message" class="message" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <!-- Services ------------------------------------------------------------>
+    <section id="tab-services" hidden>
+      <p class="hint lead">A service is an optional addition to Olaf, with its own process and its own settings. When a service is turned on, it starts now and is started again automatically, until it is turned off.</p>
+      <div id="services-problem" class="banner bad" role="alert" hidden></div>
+      <div id="services-list" class="grid services"></div>
+      <p id="services-message" class="message" role="status"></p>
+
+      <form id="service-form" class="card form" hidden novalidate>
+        <div class="card-head"><h2 id="service-form-title">Settings</h2><span id="service-form-file" class="hint"></span></div>
+        <div id="service-form-fields"></div>
+        <div id="service-form-notice" class="banner warn" role="status" hidden>
+          <span>Saved. The service uses the new settings after a restart.</span>
+          <button id="service-form-restart" type="button">Restart now</button>
+        </div>
+        <div class="actions">
+          <button id="service-form-save" type="submit" class="primary">Save</button>
+          <button id="service-form-reset" type="button" class="quiet">Discard changes</button>
+          <button id="service-form-close" type="button" class="quiet">Close</button>
+          <span id="service-form-message" class="message" role="status"></span>
         </div>
       </form>
     </section>

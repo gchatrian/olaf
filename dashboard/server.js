@@ -3,11 +3,14 @@
 //   bun server.js                  serve the dashboard
 //   bun server.js --set-password   read a new password from standard input and store its hash
 //
-// A thin web layer over the "olaf" command: every action on the services is the same
-// command a person would type in a terminal (olaf start, olaf nightly off, ...), run as
-// an argument list, never through a shell. Besides that, the server reads and writes a
+// A thin web layer over the "olaf" command: every action on the components of Olaf and
+// on its services is the same command a person would type in a terminal (olaf start,
+// olaf nightly off, olaf service on NAME, ...), run as an argument list, never through
+// a shell. Besides that, the server reads and writes a
 // fixed set of files in the working folder: olaf.conf, CLAUDE.md, the instructions for
-// the nightly summary, the scheduled activities, the journal, the logs.
+// the nightly summary, the scheduled activities, the journal, the logs. For the optional
+// services it also writes their settings, serves their pages and passes the requests of
+// those pages on to the service they belong to.
 //
 // Only built-in modules are used, so there is nothing to install: the server runs on Bun,
 // which Olaf already requires for the Telegram plugin.
@@ -20,7 +23,9 @@
 //   - requests that change something must be JSON, carry a custom header and come from
 //     the same origin;
 //   - text coming from files (journal, logs, rules) is sent as JSON and shown as plain
-//     text by the page, never as HTML.
+//     text by the page, never as HTML;
+//   - the page of a service and the requests it makes are served to a session only, and
+//     the value of a secret setting never leaves this server.
 
 'use strict';
 
@@ -40,6 +45,16 @@ try {
     schedule = require('../scheduler/schedule.js');
 } catch (e) {
     schedule = null;
+}
+
+// The services (optional additions with a process, settings and a page of their own) are
+// read and reached with the code they use themselves: script/services/lib/, next to this
+// folder.
+let services = null;
+try {
+    services = require('../services/lib/services.js');
+} catch (e) {
+    services = null;
 }
 
 // Working folder: <dir>/script/dashboard/server.js -> <dir>.
@@ -459,6 +474,41 @@ function getStatus() {
 
 function forgetStatus() { statusCache.time = 0; }
 
+// Which services are on and which are running: "olaf service list --machine" prints one
+// line per installed service, "NAME on|off running|stopped".
+function parseServiceStates(result) {
+    const states = { list: Object.create(null), error: '' };
+    for (const line of result.output.split(/\r?\n/)) {
+        const m = /^([a-z][a-z0-9-]{1,23}) (on|off) (running|stopped)$/.exec(line.trim());
+        if (m) states.list[m[1]] = { on: m[2] === 'on', running: m[3] === 'running' };
+    }
+    if (result.code !== 0) {
+        states.list = Object.create(null);
+        states.error = result.output.trim() || 'The olaf command returned no list of services.';
+    }
+    return states;
+}
+
+const serviceStatesCache = { time: 0, value: null, pending: null };
+
+// At most one "olaf service list --machine" every 3 seconds, shared by all requests.
+function getServiceStates() {
+    if (serviceStatesCache.value && Date.now() - serviceStatesCache.time < 3000) {
+        return Promise.resolve(serviceStatesCache.value);
+    }
+    if (!serviceStatesCache.pending) {
+        serviceStatesCache.pending = runOlaf(['service', 'list', '--machine'], 30).then((result) => {
+            serviceStatesCache.value = parseServiceStates(result);
+            serviceStatesCache.time = Date.now();
+            serviceStatesCache.pending = null;
+            return serviceStatesCache.value;
+        });
+    }
+    return serviceStatesCache.pending;
+}
+
+function forgetServiceStates() { serviceStatesCache.time = 0; }
+
 // The Claude sign-in is slow to read (it runs claude): it is refreshed in the background,
 // at most every 15 minutes or when the page asks for it.
 const loginInfo = { time: 0, method: '', ends: '', checked: '', pending: false };
@@ -520,6 +570,8 @@ let settingsChangedAt = 0;   // last change, from this page, to a setting that n
 
 function busy() { return job !== null && job.running; }
 
+// custom: { args, timeout, done } for an operation that is not in the list above; done()
+// is called when the command ends with exit code 0.
 function startJob(name, address, custom) {
     const action = custom || ACTIONS[name];
     // Shown as a person would type it: the command has the name of the installation.
@@ -544,9 +596,12 @@ function startJob(name, address, custom) {
         current.running = false;
         current.finished = timestamp();
         log('"' + command + '" finished with exit code ' + result.code);
+        if (result.code === 0 && action.done) action.done();
         forgetStatus();
+        forgetServiceStates();
     });
     forgetStatus();
+    forgetServiceStates();
     return current;
 }
 
@@ -602,15 +657,16 @@ function textHash(text) {
 // --- HTTP helpers ------------------------------------------------------------
 
 class HttpError extends Error {
-    constructor(status, message) {
+    constructor(status, message, details) {
         super(message);
         this.status = status;
+        this.details = details || null;   // { field: message } when single values are refused
     }
 }
 
 const SECURITY_HEADERS = {
     'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
@@ -631,6 +687,22 @@ const STATIC = {
     '/': ['index.html', 'text/html; charset=utf-8'],
     '/app.css': ['app.css', 'text/css; charset=utf-8'],
     '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+    '/service-kit.js': ['service-kit.js', 'text/javascript; charset=utf-8'],
+};
+
+// What the page of a service may be made of.
+const PAGE_TYPES = {
+    html: 'text/html; charset=utf-8',
+    css: 'text/css; charset=utf-8',
+    js: 'text/javascript; charset=utf-8',
+    svg: 'image/svg+xml',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    webp: 'image/webp',
+    woff2: 'font/woff2',
+    json: 'application/json; charset=utf-8',
+    txt: 'text/plain; charset=utf-8',
+    py: 'text/plain; charset=utf-8',
 };
 
 function readBody(req) {
@@ -819,12 +891,36 @@ function apiMemory() {
     return { text: content.text, truncated: content.truncated, modified: content.modified };
 }
 
+// The file of a log: one of LOGS, or "service-<id>" for the log of an installed service.
+function logFile(name) {
+    if (Object.prototype.hasOwnProperty.call(LOGS, name)) return LOGS[name];
+    if (services && name.startsWith('service-')) {
+        const id = name.slice('service-'.length);
+        if (services.validId(id) && services.installed().some((service) => service.id === id)) {
+            return path.join(LOG_DIR, 'service-' + id + '.log');
+        }
+    }
+    return null;
+}
+
 function apiLog(url) {
     const name = url.searchParams.get('name') || 'service';
-    if (!Object.prototype.hasOwnProperty.call(LOGS, name)) throw new HttpError(400, 'Unknown log.');
+    const file = logFile(name);
+    if (file === null) throw new HttpError(400, 'Unknown log.');
     let count = Number(url.searchParams.get('lines') || 200);
     if (!Number.isInteger(count) || count < 1) count = 200;
-    return { name, lines: tail(LOGS[name], Math.min(count, 2000)) };
+    return { name, lines: tail(file, Math.min(count, 2000)) };
+}
+
+// The logs of the installed services, for the list of the Logs section.
+function apiLogs() {
+    const list = services ? services.installed() : [];
+    return {
+        logs: list.map((service) => ({
+            name: 'service-' + service.id,
+            label: service.name + ' service (log/service-' + service.id + '.log)',
+        })),
+    };
 }
 
 // --- Scheduled activities ----------------------------------------------------
@@ -974,6 +1070,226 @@ function apiScheduleRun(req, body) {
     return { job: startJob('schedule-run', clientAddress(req), { args: ['schedule', 'run', current.id], timeout: 120 }) };
 }
 
+// --- Services ----------------------------------------------------------------
+// A service is turned on, turned off and restarted with the olaf command, like every
+// other operation. Its settings are a file of its own, written with the library of the
+// services, which also checks every value.
+
+function servicesLibrary() {
+    if (!services) {
+        throw new HttpError(500, 'The files of the services are missing from the script folder: run the installer again.');
+    }
+    return services;
+}
+
+function installedService(lib, id) {
+    const service = lib.validId(id) ? lib.installed().find((item) => item.id === id) : null;
+    if (!service) throw new HttpError(404, 'There is no service "' + asText(id).slice(0, 40) + '". Reload the list.');
+    return service;
+}
+
+async function apiServicesList() {
+    const lib = servicesLibrary();
+    const states = await getServiceStates();
+    const list = lib.installed().map((service) => {
+        const stored = lib.readSettings(service.id);
+        // Without an answer of the olaf command, what the files of the service say.
+        const state = states.list[service.id] ||
+            { on: lib.isOn(service.id), running: lib.running(service.id) };
+        return {
+            id: service.id,
+            name: service.name,
+            summary: service.summary,
+            version: service.version,
+            on: state.on,
+            running: state.running,
+            page: service.page === true,
+            settings: service.settings.map((entry) => {
+                const secret = entry.type === 'secret';
+                const value = stored.values[entry.key];
+                return {
+                    key: entry.key,
+                    label: entry.label,
+                    help: entry.help || '',
+                    type: entry.type,
+                    default: entry.default === undefined ? '' : String(entry.default),
+                    // The value of a secret stays here: the page only learns whether there is one.
+                    value: secret ? '' : value,
+                    min: typeof entry.min === 'number' ? entry.min : null,
+                    max: typeof entry.max === 'number' ? entry.max : null,
+                    options: entry.type === 'choice' ? entry.options : [],
+                    unit: entry.unit || '',
+                    optional: entry.optional === true,
+                    set: value !== '',
+                };
+            }),
+            errors: stored.errors,
+            hash: lib.textHash(stored.text),
+        };
+    });
+    return { services: list, error: states.error };
+}
+
+function serviceJob(req, body, verb, done) {
+    const lib = servicesLibrary();
+    const service = installedService(lib, body.id);
+    if (busy()) throw new HttpError(409, 'Another operation is still running. Wait for it to finish.');
+    const address = clientAddress(req);
+    return {
+        job: startJob('service-' + verb, address, {
+            args: ['service', verb, service.id],
+            timeout: 120,
+            done: () => log('service "' + service.id + '" ' + done + ' from ' + address),
+        }),
+    };
+}
+
+function apiServiceSwitch(req, body) {
+    if (typeof body.on !== 'boolean') throw new HttpError(400, 'The request is not valid.');
+    return serviceJob(req, body, body.on ? 'on' : 'off', body.on ? 'turned on' : 'turned off');
+}
+
+function apiServiceRestart(req, body) {
+    return serviceJob(req, body, 'restart', 'restarted');
+}
+
+async function apiServiceSettings(req, body) {
+    const lib = servicesLibrary();
+    const service = installedService(lib, body.id);
+    const values = body.values;
+    if (!values || typeof values !== 'object' || Array.isArray(values) || typeof body.hash !== 'string') {
+        throw new HttpError(400, 'No settings were sent.');
+    }
+    const before = lib.settingsHash(service.id);
+    if (before !== body.hash) {
+        throw new HttpError(409, 'The settings of "' + service.name + '" were changed in the meantime, by Olaf or ' +
+            'from a terminal. Reload them, then make your change again.');
+    }
+    // The secrets whose stored value is to be removed: asked for by name, never by an empty field.
+    const clear = body.clear === undefined ? [] : body.clear;
+    if (!Array.isArray(clear) || clear.some((key) => typeof key !== 'string')) {
+        throw new HttpError(400, 'No settings were sent.');
+    }
+    const changes = {};
+    const refused = {};
+    for (const key of Object.keys(values)) {
+        const entry = service.settings.find((item) => item.key === key);
+        // A secret left empty is not a change: the page never receives its value.
+        if (entry && entry.type === 'secret' && values[key] === '') continue;
+        changes[key] = values[key];
+    }
+    for (const key of clear) {
+        const entry = service.settings.find((item) => item.key === key);
+        if (!entry || entry.type !== 'secret') refused[key] = 'Only the stored value of a secret can be removed.';
+        else if (entry.optional !== true) refused[key] = 'This value is required: it can be replaced, not removed.';
+        else if (Object.prototype.hasOwnProperty.call(changes, key)) refused[key] = 'Either type a new value or remove the stored one.';
+        else changes[key] = '';
+    }
+    let errors;
+    try {
+        errors = Object.keys(refused).length > 0 ? refused : lib.writeSettings(service.id, changes).errors;
+    } catch (e) {
+        if (e instanceof lib.ServiceError) throw new HttpError(e.status, e.message);
+        throw e;
+    }
+    if (Object.keys(errors).length > 0) {
+        throw new HttpError(400, 'Nothing was saved: correct the values that are not valid.', errors);
+    }
+    const changed = lib.settingsHash(service.id) !== before;
+    if (changed) log('service "' + service.id + '" settings changed from ' + clientAddress(req));
+    // The process of a service reads its settings when it starts.
+    const state = (await getServiceStates()).list[service.id];
+    const on = state ? state.on : lib.isOn(service.id);
+    return { saved: true, changed, restartNeeded: changed && on };
+}
+
+// The page of a service: script/services/<id>/public/, index.html and what it loads.
+// Names are letters, digits, "." "_" "-" and never start with a dot, so no part of the
+// path can be ".." or a hidden file; a link that leads out of the folder is not followed.
+function sendServiceFile(res, lib, service, parts) {
+    if (service.page !== true) throw new HttpError(404, 'Not found.');
+    const names = parts.length === 1 && parts[0] === '' ? ['index.html'] : parts;
+    const valid = (name) => /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/.test(name) && !name.includes('..');
+    if (names.length > 8 || !names.every(valid)) throw new HttpError(404, 'Not found.');
+    const last = names[names.length - 1];
+    const ending = last.includes('.') ? last.slice(last.lastIndexOf('.') + 1).toLowerCase() : '';
+    if (!Object.prototype.hasOwnProperty.call(PAGE_TYPES, ending)) throw new HttpError(404, 'Not found.');
+    const type = PAGE_TYPES[ending];
+    let file;
+    let size;
+    try {
+        const folder = fs.realpathSync(path.join(lib.locations(service.id).code, 'public'));
+        file = fs.realpathSync(path.join(folder, ...names));
+        const stat = fs.statSync(file);
+        if (!file.startsWith(folder + path.sep) || !stat.isFile()) throw new Error('not a file of the page');
+        size = stat.size;
+    } catch (e) {
+        throw new HttpError(404, 'Not found.');
+    }
+    res.writeHead(200, Object.assign({ 'Content-Type': type, 'Content-Length': size }, SECURITY_HEADERS));
+    const stream = fs.createReadStream(file);
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
+}
+
+// A request of the page of a service to the service itself: passed on to its local API,
+// which listens on this computer only, and answered with what the service answers.
+async function forwardToService(req, res, lib, service, requestPath) {
+    const body = req.method === 'POST' ? await readBody(req) : null;
+    // Every change asked of a service is written to the log: its path and the status of
+    // the answer. What was sent and what was answered are never written: they can hold
+    // a password or a pairing code.
+    const audit = (status) => {
+        if (req.method !== 'POST') return;
+        const shown = requestPath.split('?')[0].replace(/[^A-Za-z0-9._~\/-]/g, '?').slice(0, 120);
+        log('service ' + service.id + ': POST ' + shown + ' -> ' + status + ' from ' + clientAddress(req));
+    };
+    let answer;
+    try {
+        answer = await lib.open(service.id, req.method, requestPath, body, { 'X-Olaf-Client': clientAddress(req) });
+    } catch (e) {
+        if (e instanceof lib.ServiceError) {
+            audit(e.status);
+            throw new HttpError(e.status, e.message);
+        }
+        audit('error');
+        throw e;
+    }
+    audit(answer.statusCode);
+    const headers = Object.assign({}, SECURITY_HEADERS);
+    headers['Content-Type'] = answer.headers['content-type'] || 'application/octet-stream';
+    if (answer.headers['content-length'] !== undefined) headers['Content-Length'] = answer.headers['content-length'];
+    res.writeHead(answer.statusCode, headers);
+    answer.on('error', () => res.destroy());
+    res.on('close', () => answer.destroy());   // the browser left: stop reading from the service
+    answer.pipe(res);
+}
+
+// /services/<id>/...        the page of the service
+// /services/<id>/api/...    its local API
+async function handleService(req, res, url) {
+    const parts = url.pathname.split('/').slice(2);
+    const id = parts[0];
+    const api = parts[1] === 'api';
+    if (!api && req.method !== 'GET') throw new HttpError(404, 'Not found.');
+    if (!signedIn(req)) {
+        if (api) throw new HttpError(401, 'Sign in first.');
+        return send(res, 302, 'text/plain; charset=utf-8', 'Sign in first.\n', { Location: '/' });
+    }
+    if (api && req.method === 'POST') checkWrite(req);
+    const lib = servicesLibrary();
+    const service = lib.validId(id) ? lib.installed().find((item) => item.id === id) : null;
+    if (!service) throw new HttpError(404, 'Not found.');
+    if (api) {
+        return forwardToService(req, res, lib, service, '/' + parts.slice(2).join('/') + url.search);
+    }
+    // Without the final "/" the files of the page would be looked for one level up.
+    if (parts.length === 1) {
+        return send(res, 302, 'text/plain; charset=utf-8', '', { Location: '/services/' + id + '/' });
+    }
+    return sendServiceFile(res, lib, service, parts.slice(1));
+}
+
 async function handleApi(req, res, url) {
     const route = req.method + ' ' + url.pathname;
     const address = clientAddress(req);
@@ -1033,6 +1349,8 @@ async function handleApi(req, res, url) {
             return sendJson(res, 200, apiMemory());
         case 'GET /api/log':
             return sendJson(res, 200, apiLog(url));
+        case 'GET /api/logs':
+            return sendJson(res, 200, apiLogs());
         case 'GET /api/schedule':
             return sendJson(res, 200, apiScheduleList());
         case 'POST /api/schedule/check':
@@ -1045,6 +1363,14 @@ async function handleApi(req, res, url) {
             return sendJson(res, 200, apiScheduleRemove(req, await readBody(req)));
         case 'POST /api/schedule/run':
             return sendJson(res, 200, apiScheduleRun(req, await readBody(req)));
+        case 'GET /api/services':
+            return sendJson(res, 200, await apiServicesList());
+        case 'POST /api/services/switch':
+            return sendJson(res, 200, apiServiceSwitch(req, await readBody(req)));
+        case 'POST /api/services/restart':
+            return sendJson(res, 200, apiServiceRestart(req, await readBody(req)));
+        case 'POST /api/services/settings':
+            return sendJson(res, 200, await apiServiceSettings(req, await readBody(req)));
         default:
             throw new HttpError(404, 'Not found.');
     }
@@ -1064,12 +1390,17 @@ async function handle(req, res) {
         if (url.pathname.startsWith('/api/')) {
             return await handleApi(req, res, url);
         }
+        if (url.pathname.startsWith('/services/')) {
+            return await handleService(req, res, url);
+        }
         const entry = req.method === 'GET' ? STATIC[url.pathname] : null;
         if (!entry) throw new HttpError(404, 'Not found.');
         return send(res, 200, entry[1], fs.readFileSync(path.join(PUBLIC_DIR, entry[0])));
     } catch (e) {
         if (e instanceof HttpError) {
-            return sendJson(res, e.status, { error: e.message });
+            const body = { error: e.message };
+            if (e.details) body.errors = e.details;
+            return sendJson(res, e.status, body);
         }
         log('error while serving ' + req.method + ' ' + url.pathname + ': ' + (e && e.message));
         if (!res.headersSent) return sendJson(res, 500, { error: 'Internal error: see log/dashboard.log.' });

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template of the LaunchAgent for one of Olaf's services, the optional additions
+  under script/services/ (macOS).
+  "olaf service on NAME" copies it to
+  ~/Library/LaunchAgents/local.{{ID}}.service.{{NAME}}.plist, replacing the
+  placeholders with absolute paths (launchd expands neither ~ nor $HOME), and loads
+  it; "olaf service off NAME" unloads it and removes the file.
+  KeepAlive with SuccessfulExit false: the process exits with 0 when it cannot start
+  because of how it is configured or installed (a setting that is not valid, a
+  missing file), so it is not relaunched in a loop; after a crash it is relaunched.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.{{ID}}.service.{{NAME}}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>{{DIR}}/script/run-service.sh</string>
+		<string>{{NAME}}</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>{{DIR}}</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>{{HOME}}/.local/bin:{{HOME}}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>HOME</key>
+		<string>{{HOME}}</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>StandardOutPath</key>
+	<string>{{DIR}}/log/service-{{NAME}}.launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>{{DIR}}/log/service-{{NAME}}.launchd.log</string>
+</dict>
+</plist>

@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Olaf dashboard</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<div id="loading" class="center">Loading…</div>
+
+<form id="login" class="center login" hidden>
+  <h1>Olaf dashboard</h1>
+  <label for="login-password">Password</label>
+  <input id="login-password" type="password" autocomplete="current-password" required>
+  <button type="submit" class="primary">Sign in</button>
+  <p id="login-error" class="error" role="alert" hidden></p>
+  <p class="hint">The password is set on Olaf's computer, in a terminal, with <code>olaf dashboard password</code>.</p>
+</form>
+
+<div id="app" hidden>
+  <header>
+    <div class="brand">
+      <span class="logo" aria-hidden="true">O</span>
+      <span class="title">Olaf</span>
+      <span id="head-id" class="tag"></span>
+    </div>
+    <div class="head-right">
+      <span id="head-state" class="pill"></span>
+      <button id="logout" type="button" class="quiet">Sign out</button>
+    </div>
+  </header>
+
+  <nav id="tabs" aria-label="Sections">
+    <button type="button" data-tab="overview" class="active">Overview</button>
+    <button type="button" data-tab="schedule">Schedule</button>
+    <button type="button" data-tab="settings">Settings</button>
+    <button type="button" data-tab="rules">Rules</button>
+    <button type="button" data-tab="journal">Journal</button>
+    <button type="button" data-tab="logs">Logs</button>
+  </nav>
+
+  <main>
+    <div id="problem" class="banner bad" role="alert" hidden></div>
+
+    <div id="pending" class="banner warn" hidden>
+      <span id="pending-text"></span>
+      <button id="pending-restart" type="button">Restart now</button>
+    </div>
+
+    <section id="job" class="card job" hidden>
+      <div class="card-head">
+        <h2><code id="job-command"></code></h2>
+        <span id="job-state" class="pill"></span>
+      </div>
+      <pre id="job-output" class="output"></pre>
+      <div class="actions">
+        <button id="job-dismiss" type="button" class="quiet">Hide</button>
+      </div>
+    </section>
+
+    <!-- Overview ------------------------------------------------------------>
+    <section id="tab-overview" class="grid">
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Assistant</h2>
+          <span id="service-pill" class="pill"></span>
+        </div>
+        <dl>
+          <dt>Service</dt><dd id="service-text"></dd>
+          <dt>Session</dt><dd id="session-text"></dd>
+          <dt>Claude running since</dt><dd id="since-text"></dd>
+        </dl>
+        <div class="actions">
+          <button id="act-start" type="button" class="primary">Start</button>
+          <button id="act-restart" type="button">Restart</button>
+          <button id="act-stop" type="button" class="danger">Stop</button>
+        </div>
+        <div class="switch-row">
+          <label class="switch">
+            <input id="autostart" type="checkbox">
+            <span class="slider" aria-hidden="true"></span>
+            <span id="autostart-label">Start at boot</span>
+          </label>
+          <p id="autostart-note" class="hint"></p>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Nightly job</h2>
+          <span id="nightly-pill" class="pill"></span>
+        </div>
+        <p class="hint">Summarizes the recent journal into the compact memory, then restarts the assistant.</p>
+        <dl>
+          <dt>Time</dt><dd id="nightly-time"></dd>
+          <dt>Last run</dt><dd id="nightly-last"></dd>
+          <dt>Next run</dt><dd id="nightly-next"></dd>
+          <dt>Days of journal in the memory</dt><dd id="nightly-days"></dd>
+        </dl>
+        <div class="actions">
+          <button id="act-compact" type="button">Run now</button>
+        </div>
+        <div class="switch-row">
+          <label class="switch">
+            <input id="nightly" type="checkbox">
+            <span class="slider" aria-hidden="true"></span>
+            <span>Run every night</span>
+          </label>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Telegram</h2>
+          <span id="telegram-pill" class="pill"></span>
+        </div>
+        <dl>
+          <dt>Bot token</dt><dd id="telegram-token"></dd>
+          <dt>Plugin</dt><dd id="telegram-plugin"></dd>
+          <dt>Access policy</dt><dd id="telegram-policy"></dd>
+          <dt>Paired accounts</dt><dd id="telegram-allowed"></dd>
+          <dt>Pairing requests waiting</dt><dd id="telegram-pending"></dd>
+        </dl>
+        <p class="hint">The bot token and the list of accounts that may write to Olaf are managed only from a terminal on Olaf's computer. The token is never shown here.</p>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Claude</h2>
+        </div>
+        <dl>
+          <dt>Model</dt><dd id="claude-model"></dd>
+          <dt>Reasoning effort</dt><dd id="claude-effort"></dd>
+          <dt>Permissions</dt><dd id="claude-permissions"></dd>
+          <dt>Browser use</dt><dd id="claude-browser"></dd>
+          <dt>Login method</dt><dd id="claude-login"></dd>
+          <dt>Sign-in ends</dt><dd id="claude-ends"></dd>
+        </dl>
+        <div class="actions">
+          <button id="act-login" type="button" class="quiet">Check the login again</button>
+          <span id="claude-checked" class="hint"></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Dashboard</h2>
+          <span class="pill good">On</span>
+        </div>
+        <dl>
+          <dt>Address</dt><dd id="dash-address"></dd>
+          <dt>Port</dt><dd id="dash-port"></dd>
+          <dt>Reachable from</dt><dd id="dash-reach"></dd>
+          <dt>Working folder</dt><dd id="dash-dir"></dd>
+          <dt>Installation</dt><dd id="dash-platform"></dd>
+        </dl>
+        <p class="hint">The dashboard is turned off, and its address, port and password are changed, only from a terminal: <code>olaf dashboard</code>.</p>
+      </article>
+
+    </section>
+
+    <!-- Schedule ------------------------------------------------------------>
+    <section id="tab-schedule" hidden>
+      <article class="card">
+        <div class="card-head">
+          <h2>Scheduled activities</h2>
+          <span id="schedule-pill" class="pill"></span>
+        </div>
+        <p id="schedule-hint" class="hint"></p>
+        <div id="schedule-list" class="list"></div>
+        <div class="actions">
+          <button id="schedule-new" type="button" class="primary">New activity</button>
+          <button id="schedule-refresh" type="button" class="quiet">Refresh</button>
+          <span id="schedule-message" class="message" role="status"></span>
+        </div>
+      </article>
+
+      <form id="activity" class="card form" hidden>
+        <div class="card-head"><h2 id="activity-title">New activity</h2></div>
+
+        <div class="field">
+          <label for="activity-name">Name</label>
+          <input id="activity-name" type="text" class="plain" maxlength="80" autocomplete="off" required>
+          <p class="hint">Shown in this list and at the start of the message Olaf receives. No double quotes or square brackets.</p>
+        </div>
+
+        <div class="field">
+          <label for="activity-id">ID</label>
+          <input id="activity-id" type="text" class="flush" maxlength="40" spellcheck="false" autocomplete="off" autocapitalize="off" required>
+          <p class="hint">The name of the file in the <code>schedule</code> folder and the name used by <code>olaf schedule</code>: lowercase letters, digits and hyphens. It cannot be changed later.</p>
+        </div>
+
+        <div class="field">
+          <label for="activity-kind">When</label>
+          <select id="activity-kind">
+            <option value="daily">Every day</option>
+            <option value="weekdays">Monday to Friday</option>
+            <option value="days">On chosen days of the week</option>
+            <option value="monthly">Every month, on one day</option>
+            <option value="hourly">Every hour</option>
+            <option value="once">One time only</option>
+            <option value="custom">Custom (cron expression)</option>
+          </select>
+          <div id="activity-days" class="choices" hidden>
+            <label class="check"><input type="checkbox" value="1"> Mon</label>
+            <label class="check"><input type="checkbox" value="2"> Tue</label>
+            <label class="check"><input type="checkbox" value="3"> Wed</label>
+            <label class="check"><input type="checkbox" value="4"> Thu</label>
+            <label class="check"><input type="checkbox" value="5"> Fri</label>
+            <label class="check"><input type="checkbox" value="6"> Sat</label>
+            <label class="check"><input type="checkbox" value="0"> Sun</label>
+          </div>
+          <div class="choices">
+            <span id="activity-monthday-box" hidden>
+              <label for="activity-monthday" class="inline">Day of the month</label>
+              <input id="activity-monthday" type="number" min="1" max="31" step="1" value="1">
+            </span>
+            <span id="activity-date-box" hidden>
+              <label for="activity-date" class="inline">Date</label>
+              <input id="activity-date" type="date">
+            </span>
+            <span id="activity-time-box">
+              <label for="activity-time" class="inline">Time</label>
+              <input id="activity-time" type="time" value="08:00">
+            </span>
+            <span id="activity-minute-box" hidden>
+              <label for="activity-minute" class="inline">At minute</label>
+              <input id="activity-minute" type="number" min="0" max="59" step="1" value="0">
+            </span>
+          </div>
+          <input id="activity-cron" type="text" maxlength="100" spellcheck="false" autocomplete="off" placeholder="minute hour day-of-month month day-of-week" hidden>
+          <p id="activity-preview" class="hint" role="status"></p>
+          <p class="hint">Times are those of the clock of Olaf's computer. A day of the month that a month does not have is skipped in that month.</p>
+        </div>
+
+        <div class="field wide">
+          <label for="activity-text">Request</label>
+          <textarea id="activity-text" class="short" maxlength="4000" autocomplete="off" required></textarea>
+          <p class="hint">What Olaf has to do, written as you would write it on Telegram. Olaf answers on Telegram and still asks for confirmation before a critical operation.</p>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="primary">Save</button>
+          <button id="activity-cancel" type="button" class="quiet">Cancel</button>
+          <span id="activity-message" class="message" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <!-- Settings ------------------------------------------------------------>
+    <section id="tab-settings" hidden>
+      <form id="settings" class="card form">
+        <div class="card-head"><h2>Settings</h2><span class="hint">olaf.conf</span></div>
+
+        <div class="field">
+          <label for="set-model">Model</label>
+          <select id="set-model">
+            <option value="opus">opus</option>
+            <option value="sonnet">sonnet</option>
+            <option value="haiku">haiku</option>
+            <option value="fable">fable</option>
+            <option value="">Other (full model name)</option>
+          </select>
+          <input id="set-model-other" type="text" maxlength="100" spellcheck="false" autocomplete="off" placeholder="Full name of the model" hidden>
+          <p class="hint">The model used by the assistant. Applied at the next restart.</p>
+        </div>
+
+        <div class="field">
+          <label for="set-effort">Reasoning effort</label>
+          <select id="set-effort">
+            <option value="">Default of the model</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="xhigh">xhigh</option>
+            <option value="max">max</option>
+          </select>
+          <p class="hint">Higher values reason longer and use more of the subscription. Applied at the next restart.</p>
+        </div>
+
+        <div class="field">
+          <label for="set-permissions">Permissions</label>
+          <select id="set-permissions">
+            <option value="bypassPermissions">bypassPermissions: no permission prompts, the assistant acts on its own</option>
+            <option value="auto">auto: an automatic check blocks risky actions</option>
+          </select>
+          <p class="hint">How much the always-on session may do without asking. Read the security document before changing it. Applied at the next restart.</p>
+        </div>
+
+        <div class="field">
+          <label for="set-browser">Browser use</label>
+          <select id="set-browser">
+            <option value="no">no</option>
+            <option value="yes">yes</option>
+          </select>
+          <p class="hint">Lets the assistant use Chrome through the Claude in Chrome extension, which must already be set up on this computer. Applied at the next restart.</p>
+        </div>
+
+        <div class="field">
+          <label for="set-days">Days of journal in the compact memory</label>
+          <input id="set-days" type="number" min="1" max="9999" step="1" required>
+          <p class="hint">Used by the next nightly job.</p>
+        </div>
+
+        <div class="field">
+          <label for="set-time">Time of the nightly job</label>
+          <input id="set-time" type="time" required>
+          <p class="hint">Applied to the schedule as soon as it is saved.</p>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="primary">Save</button>
+          <button id="settings-reset" type="button" class="quiet">Discard changes</button>
+          <span id="settings-message" class="message" role="status"></span>
+        </div>
+      </form>
+
+      <article class="card">
+        <div class="card-head"><h2>Fixed by the installation</h2></div>
+        <dl>
+          <dt>Technical name (ID)</dt><dd id="fixed-id"></dd>
+          <dt>Claude Code command</dt><dd id="fixed-command"></dd>
+          <dt>Working folder</dt><dd id="fixed-dir"></dd>
+        </dl>
+        <p class="hint">These are not changed from the dashboard. The previous version of <code>olaf.conf</code> is kept in <code>log/olaf.previous.conf</code> every time the settings are saved here.</p>
+      </article>
+    </section>
+
+    <!-- Rules --------------------------------------------------------------->
+    <section id="tab-rules" hidden>
+      <article class="card">
+        <div class="card-head"><h2>Rules</h2></div>
+        <div class="toolbar">
+          <label for="rules-select" class="visually-hidden">Document</label>
+          <select id="rules-select">
+            <option value="rules">Rules of the assistant (CLAUDE.md)</option>
+            <option value="prompt">Instructions for the nightly summary (script/compaction-prompt.md)</option>
+          </select>
+        </div>
+        <p id="rules-hint" class="hint"></p>
+        <textarea id="rules-text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Text of the document"></textarea>
+        <div class="actions">
+          <button id="rules-save" type="button" class="primary">Save</button>
+          <button id="rules-reload" type="button" class="quiet">Reload</button>
+          <span id="rules-message" class="message" role="status"></span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Journal ------------------------------------------------------------->
+    <section id="tab-journal" hidden>
+      <article class="card">
+        <div class="card-head"><h2>Journal and memory</h2></div>
+        <div class="toolbar">
+          <label for="journal-select" class="visually-hidden">Document</label>
+          <select id="journal-select"></select>
+          <button id="journal-newer" type="button" class="quiet">Newer</button>
+          <button id="journal-older" type="button" class="quiet">Older</button>
+          <button id="journal-refresh" type="button" class="quiet">Refresh</button>
+        </div>
+        <p id="journal-meta" class="hint"></p>
+        <pre id="journal-text" class="document"></pre>
+      </article>
+    </section>
+
+    <!-- Logs ---------------------------------------------------------------->
+    <section id="tab-logs" hidden>
+      <article class="card">
+        <div class="card-head"><h2>Logs</h2></div>
+        <div class="toolbar">
+          <label for="log-select" class="visually-hidden">Log</label>
+          <select id="log-select">
+            <option value="service">Service (log/service.log)</option>
+            <option value="nightly">Nightly job (log/nightly.log)</option>
+            <option value="schedule">Scheduled activities (log/schedule.log)</option>
+            <option value="dashboard">Dashboard (log/dashboard.log)</option>
+          </select>
+          <label for="log-lines" class="visually-hidden">Lines</label>
+          <select id="log-lines">
+            <option value="100">Last 100 lines</option>
+            <option value="300">Last 300 lines</option>
+            <option value="1000">Last 1000 lines</option>
+          </select>
+          <button id="log-refresh" type="button" class="quiet">Refresh</button>
+          <label class="check"><input id="log-auto" type="checkbox"> Refresh every 5 seconds</label>
+        </div>
+        <pre id="log-text" class="output tall"></pre>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <span id="foot-time"></span>
+  </footer>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

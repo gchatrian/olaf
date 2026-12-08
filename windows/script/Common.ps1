@@ -1,11 +1,13 @@
 # Common.ps1 - functions shared by the Olaf scripts for Windows.
 #
-# Dot-sourced by start.ps1, nightly.ps1, olaf.ps1, install.ps1 and uninstall.ps1.
+# Dot-sourced by start.ps1, nightly.ps1, dashboard.ps1, olaf.ps1, install.ps1 and
+# uninstall.ps1.
 #
 # Part 1: platform-independent logic (olaf.conf, claude arguments, placeholders, logs,
-#         pid files, memory backup, restart request).
+#         pid files, memory backup, restart request, web dashboard, scheduled
+#         activities, messages for the session).
 # Part 2: Windows-specific functions (scheduled tasks, shortcuts, user PATH, privileges,
-#         process termination, console).
+#         process termination, console, key input for the session window).
 #
 # Development hook: if the environment variable OLAF_TEST_HOOK holds the path of a .ps1
 # file, that file is dot-sourced at the end of this one and may redefine the functions of
@@ -32,6 +34,8 @@ $script:OlafDefaults = [ordered]@{
     NIGHT_TIME     = '03:45'
     ID             = 'olaf'
     CLAUDE_COMMAND = 'claude'
+    DASHBOARD_ADDRESS = '127.0.0.1'
+    DASHBOARD_PORT    = '8484'
 }
 
 # ---------------------------------------------------------------------------
@@ -171,6 +175,21 @@ function Test-OlafSimpleValue {
     return ($Value -match '^[A-Za-z0-9._:\[\]-]+$')
 }
 
+# Address the dashboard listens on: an IPv4 or IPv6 address (digits, hexadecimal letters,
+# dots and colons).
+function Test-OlafAddress {
+    param([string]$Address)
+    return ($Address -match '^[0-9A-Fa-f:.]+$')
+}
+
+# Port of the dashboard: an integer between 1024 and 65535.
+function Test-OlafPort {
+    param([string]$Port)
+    if ($Port -notmatch '^[0-9]{4,5}$') { return $false }
+    $n = [int]$Port
+    return ($n -ge 1024 -and $n -le 65535)
+}
+
 # Returns a list of the problems found in olaf.conf (empty if everything is fine), one
 # sentence each. Where a default replaces the value at run time, the sentence says so.
 function Get-OlafConfProblems {
@@ -239,7 +258,11 @@ function Join-OlafArguments {
     $pieces = @()
     foreach ($a in $Arguments) {
         if ($a -eq '' -or $a -match '[\s"&|<>^(),;!%]') {
-            $pieces += '"' + ($a -replace '"', '\"') + '"'
+            # Inside quotes a backslash is doubled when it comes before a quote or at the
+            # end; the other backslashes (those of a path) stay as they are.
+            $escaped = [regex]::Replace($a, '(\\*)"', '$1$1\"')
+            $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+            $pieces += '"' + $escaped + '"'
         } else {
             $pieces += $a
         }
@@ -609,13 +632,44 @@ function Get-OlafPidFile {
     return (Join-OlafPath $Dir 'log' ($Name + '.pid'))
 }
 
+# Start time (local) recorded in a pid file, or $null if the file is missing or not
+# valid. Unlike the start time of the process itself, it can also be read when the
+# process runs as administrator and this window does not.
+function Get-OlafPidStart {
+    param([string]$File)
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return $null }
+    $lines = @((Read-OlafText $File) -split "`n")
+    $ticks = [long]0
+    if ($lines.Count -lt 2 -or -not [long]::TryParse($lines[1].Trim(), [ref]$ticks)) { return $null }
+    try {
+        $utc = New-Object DateTime -ArgumentList $ticks, ([DateTimeKind]::Utc)
+        return $utc.ToLocalTime()
+    } catch {
+        return $null
+    }
+}
+
+# Seconds since 1970-01-01 00:00:00 UTC.
+function ConvertTo-OlafEpoch {
+    param([DateTime]$Date)
+    $origin = New-Object DateTime -ArgumentList 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
+    return [long][Math]::Floor(($Date.ToUniversalTime() - $origin).TotalSeconds)
+}
+
 # Stops Olaf: the loop (start.ps1) and Claude. Returns $true if nothing is left running,
 # $false if a process could not be stopped (usually for lack of privileges).
 function Stop-OlafService {
     param([string]$Dir, [string]$Id)
     Stop-OlafTask $Id
+    return (Stop-OlafPidProcesses $Dir @('start', 'claude'))
+}
+
+# Stops the processes recorded in the given pid files of log\ (children included), in
+# the order given, and removes the pid files. Returns $true if nothing is left running.
+function Stop-OlafPidProcesses {
+    param([string]$Dir, [string[]]$Names)
     $allStopped = $true
-    foreach ($name in @('start', 'claude')) {
+    foreach ($name in $Names) {
         $file = Get-OlafPidFile $Dir $name
         $info = Get-OlafProcessFromPid $file
         if ($info.State -eq 'absent') {
@@ -694,11 +748,435 @@ function Restart-OlafClaude {
     return 'failed'
 }
 
+# ----- Nightly log ----------------------------------------------------------------
+
+# Last run of the nightly job according to log\nightly.log: Last is the start time of
+# the last run ('' if it never ran), Errors the number of ERROR lines written since.
+function Get-OlafNightlyLogInfo {
+    param([string]$File)
+    $r = New-Object psobject -Property @{ Last = ''; Errors = 0 }
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return $r }
+    foreach ($line in (Read-OlafLines $File)) {
+        if ($line.Contains('Nightly job started')) {
+            $r.Errors = 0
+            if ($line.Length -ge 19) { $r.Last = $line.Substring(0, 19) }
+        } elseif ($line -match '^[0-9-]+ [0-9:]+  ERROR') {
+            $r.Errors++
+        }
+    }
+    return $r
+}
+
+# ----- Web dashboard ----------------------------------------------------------------
+# The dashboard is a web server (script\dashboard\server.js, run with Bun) started by
+# the launcher script\dashboard.ps1. It is on when the scheduled task "<ID>-dashboard"
+# exists. The launcher writes its own process id to log\dashboard.pid and the one of
+# the server to log\dashboard-server.pid.
+
+# Problems found in the dashboard settings of olaf.conf (empty list if everything is
+# fine), one sentence each. The default replaces a value that is not valid.
+function Get-OlafDashboardProblems {
+    param($Conf)
+    $problems = @()
+    if (-not (Test-OlafAddress $Conf['DASHBOARD_ADDRESS'])) {
+        $problems += "DASHBOARD_ADDRESS=$($Conf['DASHBOARD_ADDRESS']) in olaf.conf is not a valid address: using $($script:OlafDefaults['DASHBOARD_ADDRESS'])."
+    }
+    if (-not (Test-OlafPort $Conf['DASHBOARD_PORT'])) {
+        $problems += "DASHBOARD_PORT=$($Conf['DASHBOARD_PORT']) in olaf.conf is not a port between 1024 and 65535: using $($script:OlafDefaults['DASHBOARD_PORT'])."
+    }
+    return $problems
+}
+
+# Address and port of the dashboard, with the defaults in place of values that are not
+# valid.
+function Get-OlafDashboardSettings {
+    param($Conf)
+    $address = [string]$Conf['DASHBOARD_ADDRESS']
+    $port = [string]$Conf['DASHBOARD_PORT']
+    if (-not (Test-OlafAddress $address)) { $address = $script:OlafDefaults['DASHBOARD_ADDRESS'] }
+    if (-not (Test-OlafPort $port)) { $port = $script:OlafDefaults['DASHBOARD_PORT'] }
+    return New-Object psobject -Property @{ Address = $address; Port = $port }
+}
+
+# True if the address means "every network interface".
+function Test-OlafAnyAddress {
+    param([string]$Address)
+    return ($Address -eq '0.0.0.0' -or $Address -eq '::')
+}
+
+# Web address of the dashboard. An IPv6 address goes in square brackets; when the
+# dashboard listens on every interface the address of the computer is not known here.
+function Get-OlafDashboardUrl {
+    param([string]$Address, [string]$Port)
+    if (Test-OlafAnyAddress $Address) { return "http://<address of this computer>:$Port" }
+    if ($Address.Contains(':')) { return "http://[$Address]:$Port" }
+    return "http://${Address}:$Port"
+}
+
+# Web address to use on the computer itself when the dashboard listens on every
+# interface; $null otherwise (Get-OlafDashboardUrl already is that address).
+function Get-OlafDashboardLocalUrl {
+    param([string]$Address, [string]$Port)
+    if ($Address -eq '0.0.0.0') { return "http://127.0.0.1:$Port" }
+    if ($Address -eq '::') { return "http://[::1]:$Port" }
+    return $null
+}
+
+# Who can reach the dashboard, in words.
+function Get-OlafDashboardReach {
+    param([string]$Address)
+    if (Test-OlafAnyAddress $Address) { return 'every network this computer is connected to' }
+    if ($Address -match '^127\.' -or $Address -eq '::1') { return 'this computer only' }
+    return "the address $Address only"
+}
+
+function Get-OlafDashboardLog {
+    param([string]$Dir)
+    return (Join-OlafPath $Dir 'log' 'dashboard.log')
+}
+
+function Get-OlafDashboardServer {
+    param([string]$Dir)
+    return (Join-OlafPath $Dir 'script' 'dashboard' 'server.js')
+}
+
+# True if a dashboard password has been set (the file holds only its hash and is never
+# read here).
+function Test-OlafDashboardPassword {
+    param([string]$Dir)
+    $file = Join-Path $Dir 'dashboard.auth'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    return ((Get-Item -LiteralPath $file).Length -gt 0)
+}
+
+# Number of lines of a text file (0 if it is missing).
+function Get-OlafLineCount {
+    param([string]$File)
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return 0 }
+    return (Read-OlafLines $File).Length
+}
+
+# True if log\dashboard.log holds a "listening on" line written at or after Since
+# (to the second). The first SkipLines lines are ignored: they were there before the
+# start being checked.
+function Test-OlafDashboardListening {
+    param([string]$Dir, [DateTime]$Since, [int]$SkipLines = 0)
+    $file = Get-OlafDashboardLog $Dir
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $lines = Read-OlafLines $file
+    # Fewer lines than before: the log was trimmed in the meantime.
+    if ($SkipLines -gt $lines.Length) { $SkipLines = 0 }
+    $floor = $Since.AddTicks(-($Since.Ticks % 10000000))
+    for ($i = $SkipLines; $i -lt $lines.Length; $i++) {
+        $m = [regex]::Match($lines[$i], '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)  dashboard: listening on ')
+        if (-not $m.Success) { continue }
+        $stamp = [DateTime]::MinValue
+        $parsed = [DateTime]::TryParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss',
+            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$stamp)
+        if ($parsed -and $stamp -ge $floor) { return $true }
+    }
+    return $false
+}
+
+# True if the dashboard is serving: the launcher and the server are running, and the
+# server has written its "listening on" line since the launcher started.
+function Test-OlafDashboardRunning {
+    param([string]$Dir, [int]$SkipLines = 0)
+    $launcherFile = Get-OlafPidFile $Dir 'dashboard'
+    if ((Get-OlafProcessFromPid $launcherFile).State -eq 'absent') { return $false }
+    if ((Get-OlafProcessFromPid (Get-OlafPidFile $Dir 'dashboard-server')).State -eq 'absent') { return $false }
+    $since = Get-OlafPidStart $launcherFile
+    if ($null -eq $since) { return $false }
+    return (Test-OlafDashboardListening -Dir $Dir -Since $since -SkipLines $SkipLines)
+}
+
+# State of the dashboard: 'off' (no scheduled task), 'running' or 'stopped' (on, but
+# not serving).
+function Get-OlafDashboardState {
+    param([string]$Dir, [string]$Id)
+    if ($null -eq (Get-OlafTask "$Id-dashboard")) { return 'off' }
+    if (Test-OlafDashboardRunning $Dir) { return 'running' }
+    return 'stopped'
+}
+
+# Stops the dashboard: the launcher (dashboard.ps1) and the server. Returns $true if
+# nothing is left running, $false if a process could not be stopped (usually for lack
+# of privileges).
+function Stop-OlafDashboard {
+    param([string]$Dir, [string]$Id)
+    Stop-OlafTask "$Id-dashboard"
+    return (Stop-OlafPidProcesses $Dir @('dashboard', 'dashboard-server'))
+}
+
+# Starts the dashboard through its scheduled task, after stopping a copy that may still
+# be running. If the task cannot be started the launcher is started directly, unless
+# -NoFallback is given (an installation that runs as administrator, from a window that
+# does not). Returns $null if the start was requested, otherwise the error message.
+function Start-OlafDashboard {
+    param([string]$Dir, [string]$Id, [switch]$NoFallback)
+    if (-not (Stop-OlafDashboard $Dir $Id)) { return 'the copy that is running could not be stopped' }
+    $startError = Start-OlafTask "$Id-dashboard"
+    if ($null -eq $startError) { return $null }
+    if ($NoFallback) { return "cannot start the scheduled task `"$Id-dashboard`": $startError" }
+    try {
+        Start-OlafDashboardDirect $Dir
+        return $null
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
+# $true if, after the first SkipLines lines, log\dashboard.log says that the
+# dashboard is not starting (no password, port in use, Bun missing...).
+function Test-OlafDashboardGaveUp {
+    param([string]$Dir, [int]$SkipLines = 0)
+    $file = Get-OlafDashboardLog $Dir
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $lines = Read-OlafLines $file
+    if ($SkipLines -gt $lines.Length) { $SkipLines = 0 }
+    for ($i = $SkipLines; $i -lt $lines.Length; $i++) {
+        if ($lines[$i] -match '  dashboard: .*not starting') { return $true }
+    }
+    return $false
+}
+# Waits until the dashboard is serving (at most Seconds seconds: the server retries a
+# busy port for 10 seconds before giving up). SkipLines is the number of lines
+# log\dashboard.log had before the start. Returns $true if it is serving; stops
+# waiting as soon as the log says "not starting" or the launcher has come and gone.
+function Wait-OlafDashboard {
+    param([string]$Dir, [int]$SkipLines = 0, [int]$Seconds = 12)
+    $launcherFile = Get-OlafPidFile $Dir 'dashboard'
+    $seen = $false
+    for ($i = 0; $i -lt ($Seconds * 2); $i++) {
+        if (Test-OlafDashboardRunning $Dir $SkipLines) { return $true }
+        if (Test-OlafDashboardGaveUp $Dir $SkipLines) { return $false }
+        $alive = ((Get-OlafProcessFromPid $launcherFile).State -ne 'absent')
+        if ($alive) { $seen = $true } elseif ($seen) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    return (Test-OlafDashboardRunning $Dir $SkipLines)
+}
+
+# Writes lines to standard output as UTF-8, whatever the code page of the console:
+# for the output that another program reads (the machine-readable status).
+function Write-OlafUtf8Lines {
+    param([string[]]$Lines)
+    $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    $bytes = $encoding.GetBytes(($Lines -join "`n") + "`n")
+    $stream = [Console]::OpenStandardOutput()
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+}
+
+# Sets the dashboard password: runs "bun server.js --set-password" and writes the
+# password on its standard input as UTF-8 (a pipeline would use the console code page).
+# Returns an object with Code (exit code, -1 if the server could not be run) and Lines
+# (what the server printed, or the error message).
+function Invoke-OlafSetPassword {
+    param([string]$Bun, [string]$Dir, [string]$Password)
+    $r = New-Object psobject -Property @{ Code = -1; Lines = @() }
+    try {
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $Bun
+        $info.Arguments = Join-OlafArguments @((Get-OlafDashboardServer $Dir), '--set-password')
+        $info.WorkingDirectory = $Dir
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardInput = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($info)
+        $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+        $bytes = $encoding.GetBytes($Password + "`n")
+        $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $p.StandardInput.BaseStream.Flush()
+        $p.StandardInput.Close()
+        # The server prints one or two short lines: reading the two streams one after
+        # the other cannot block.
+        $out = $p.StandardOutput.ReadToEnd()
+        $err = $p.StandardError.ReadToEnd()
+        $p.WaitForExit()
+        $lines = @()
+        foreach ($line in (($out + "`n" + $err) -split "`r?`n")) {
+            if ($line.Trim() -ne '') { $lines += $line.TrimEnd() }
+        }
+        $r.Code = $p.ExitCode
+        $r.Lines = $lines
+    } catch {
+        $r.Lines = @("Error: cannot run the dashboard server: $($_.Exception.Message)")
+    }
+    return $r
+}
+
+# ----- Scheduled activities and messages for the session -----------------------------
+#
+# The scheduler (script\scheduler\scheduler.js, run with Bun) is started by the loop
+# together with the session and delivers each scheduled activity with "olaf send -".
+# "olaf send" types one line of text into the session window and presses Enter.
+
+# Seconds Claude must have been running before a message is typed into its session.
+$script:OlafSendReady = 20
+# Seconds the loop waits before it starts again a scheduler that has stopped.
+$script:OlafSchedulerRetry = 60
+
+function Get-OlafSchedulerFile {
+    param([string]$Dir)
+    return (Join-OlafPath $Dir 'script' 'scheduler' 'scheduler.js')
+}
+
+function Get-OlafScheduleCli {
+    param([string]$Dir)
+    return (Join-OlafPath $Dir 'script' 'scheduler' 'cli.js')
+}
+
+# Starts the scheduler as a child of this process, without a window: what it prints is
+# discarded (it writes its own log\schedule.log). Returns the process.
+function Start-OlafScheduler {
+    param([string]$Bun, [string]$Dir)
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $Bun
+    $info.Arguments = Join-OlafArguments @((Get-OlafSchedulerFile $Dir))
+    $info.WorkingDirectory = $Dir
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    return [System.Diagnostics.Process]::Start($info)
+}
+
+# Stops a scheduler left running by a loop that is gone. The scheduler writes its
+# process id to log\scheduler.pid at every check: a file older than one minute belongs
+# to a scheduler that has ended, and its number may now be the one of another program.
+# Returns the process id that was stopped, or 0.
+function Stop-OlafSchedulerLeftover {
+    param([string]$Dir)
+    $file = Join-OlafPath $Dir 'log' 'scheduler.pid'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return 0 }
+    if (((Get-Date) - (Get-Item -LiteralPath $file).LastWriteTime).TotalSeconds -gt 60) { return 0 }
+    $number = 0
+    if (-not [int]::TryParse((Read-OlafText $file).Trim(), [ref]$number) -or $number -le 0) { return 0 }
+    $p = Get-Process -Id $number -ErrorAction SilentlyContinue
+    if ($null -eq $p -or $p.ProcessName -ne 'bun') { return 0 }
+    Stop-OlafTree $number
+    return $number
+}
+
+# Runs a program in this window with the given arguments, waits for it and returns its
+# exit code. The arguments reach the program exactly as given (the call operator of
+# Windows PowerShell 5.1 loses the quotes inside an argument).
+function Invoke-OlafProgram {
+    param([string]$File, [string[]]$Arguments)
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $File
+    $info.Arguments = Join-OlafArguments $Arguments
+    $info.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($info)
+    $p.WaitForExit()
+    return $p.ExitCode
+}
+
+# Reads standard input to its end as UTF-8, whatever the code page of the console,
+# without a byte order mark and without one line break at the end.
+function Read-OlafStandardInput {
+    $buffer = New-Object System.IO.MemoryStream
+    $stream = [Console]::OpenStandardInput()
+    $stream.CopyTo($buffer)
+    $bytes = $buffer.ToArray()
+    $start = 0
+    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $start = 3 }
+    $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    $text = $encoding.GetString($bytes, $start, $bytes.Length - $start)
+    if ($text.EndsWith("`r`n")) { return $text.Substring(0, $text.Length - 2) }
+    if ($text.EndsWith("`n") -or $text.EndsWith("`r")) { return $text.Substring(0, $text.Length - 1) }
+    return $text
+}
+
+# What is wrong with a message for "olaf send" (without the "Error: " prefix), or $null.
+# One line of 1-5000 characters without control characters: the escape character is
+# one of them, so the text cannot contain key sequences.
+function Get-OlafMessageProblem {
+    param([string]$Text, [string]$Id)
+    if ($null -eq $Text -or $Text -eq '') { return "no message given. Use: $Id send TEXT" }
+    $count = 0
+    foreach ($c in $Text.ToCharArray()) {
+        if ([char]::IsControl($c)) { return 'the message must be a single line without control characters.' }
+        # The second half of a character outside the basic plane is not counted.
+        if (-not [char]::IsLowSurrogate($c)) { $count++ }
+    }
+    if ($count -gt 5000) { return "the message is $count characters long: the limit is 5000." }
+    return $null
+}
+
+# $true if a message can be typed into the session: the loop is running, Claude is
+# running and it was started at least OlafSendReady seconds ago.
+function Test-OlafSessionReady {
+    param([string]$Dir)
+    if ((Get-OlafProcessFromPid (Get-OlafPidFile $Dir 'start')).State -eq 'absent') { return $false }
+    $claudeFile = Get-OlafPidFile $Dir 'claude'
+    if ((Get-OlafProcessFromPid $claudeFile).State -eq 'absent') { return $false }
+    $started = Get-OlafPidStart $claudeFile
+    if ($null -eq $started) { return $false }
+    return (((Get-Date) - $started).TotalSeconds -ge $script:OlafSendReady)
+}
+
+# Only one message at a time is typed into the session. The lock is the file
+# log\send.lock, created only if it does not exist; one left behind by a process that
+# was killed is removed after a minute. Waits up to Seconds seconds; $false if the
+# lock was not obtained.
+function Enter-OlafSendLock {
+    param([string]$Dir, [int]$Seconds = 20)
+    $file = Join-OlafPath $Dir 'log' 'send.lock'
+    for ($i = 0; $i -le $Seconds; $i++) {
+        # Two attempts: the second one after an old lock has been removed.
+        for ($attempt = 0; $attempt -lt 2; $attempt++) {
+            try {
+                $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::CreateNew)
+                $stream.Close()
+                return $true
+            } catch {
+                $null = $_
+            }
+            $old = $false
+            try {
+                $item = Get-Item -LiteralPath $file -ErrorAction Stop
+                if (((Get-Date) - $item.LastWriteTime).TotalSeconds -gt 60) {
+                    Remove-Item -LiteralPath $file -Force -ErrorAction Stop
+                    $old = $true
+                }
+            } catch {
+                $old = $false
+            }
+            if (-not $old) { break }
+        }
+        if ($i -lt $Seconds) { Start-Sleep -Seconds 1 }
+    }
+    return $false
+}
+
+function Exit-OlafSendLock {
+    param([string]$Dir)
+    Remove-Item -LiteralPath (Join-OlafPath $Dir 'log' 'send.lock') -Force -ErrorAction SilentlyContinue
+}
+
+# The sentence for a result of Send-OlafConsoleText other than 0 (without "Error: ").
+function Get-OlafConsoleInputError {
+    param([int]$Code)
+    switch ($Code) {
+        21 { return 'the message could not be typed: access to the session window was denied.' }
+        22 { return 'the message could not be typed: the session window was not found.' }
+        23 { return 'the message could not be typed: the key input of the session window could not be opened.' }
+        24 { return 'the message could not be typed into the session window.' }
+        25 { return 'the message was typed but could not be submitted.' }
+        29 { return 'the message could not be typed: the helper process did not finish in time.' }
+    }
+    return "the message could not be typed: the helper process failed (code $Code)."
+}
+
 # Parses the command given to "olaf". Returns the command name, 'help' if there is no
 # argument, or 'unknown'.
 function Get-OlafCommand {
     param([object[]]$Arguments)
-    $valid = @('status', 'start', 'stop', 'restart', 'show', 'compact', 'log', 'help')
+    # "console-input" is not for people: it is the helper process of "send".
+    $valid = @('status', 'start', 'stop', 'restart', 'show', 'compact', 'log', 'autostart', 'nightly',
+        'schedule', 'send', 'dashboard', 'help', 'console-input')
     if ($null -eq $Arguments -or $Arguments.Count -eq 0) { return 'help' }
     $first = ([string]$Arguments[0]).Trim().ToLowerInvariant()
     if ($first -eq '') { return 'help' }
@@ -956,6 +1434,46 @@ function Register-OlafNightlyTask {
     }
 }
 
+# Registers (or updates) the scheduled task that starts the web dashboard at login:
+# hidden window, no time limit, restarted if the launcher fails.
+function Register-OlafDashboardTask {
+    param([string]$Id, [string]$Dir, [switch]$Elevated)
+    try {
+        $scriptFile = Join-OlafPath $Dir 'script' 'dashboard.ps1'
+        $user = Get-OlafWindowsUser
+        $level = 'Limited'
+        if ($Elevated) { $level = 'Highest' }
+        $action = New-ScheduledTaskAction -Execute (Get-OlafPowerShell) -Argument (Get-OlafScriptArguments $scriptFile -Hidden) -WorkingDirectory $Dir
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel $level
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -StartWhenAvailable -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+        # The default limit is 72 hours: PT0S = no limit.
+        $settings.ExecutionTimeLimit = 'PT0S'
+        Register-ScheduledTask -TaskName "$Id-dashboard" -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal `
+            -Settings $settings -Description "Olaf: web dashboard (folder $Dir)" -Force -ErrorAction Stop | Out-Null
+        return $null
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
+# Enables or disables a scheduled task. Returns $null on success, otherwise the error
+# message.
+function Set-OlafTaskEnabled {
+    param([string]$Name, [bool]$Enabled)
+    try {
+        if ($Enabled) {
+            Enable-ScheduledTask -TaskName $Name -TaskPath '\' -ErrorAction Stop | Out-Null
+        } else {
+            Disable-ScheduledTask -TaskName $Name -TaskPath '\' -ErrorAction Stop | Out-Null
+        }
+        return $null
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
 # Returns information about a scheduled task, or $null if it does not exist.
 function Get-OlafTask {
     param([string]$Name)
@@ -963,9 +1481,17 @@ function Get-OlafTask {
     if ($null -eq $t) { return $null }
     # RunLevel can come as a name ('Highest') or as a number (1): both are accepted.
     $level = [string]$t.Principal.RunLevel
+    # A disabled task keeps its definition but is not started by its trigger.
+    $enabled = $true
+    try {
+        if ($null -ne $t.Settings -and $null -ne $t.Settings.Enabled) { $enabled = [bool]$t.Settings.Enabled }
+    } catch {
+        $enabled = $true
+    }
+    if ([string]$t.State -eq 'Disabled') { $enabled = $false }
     $r = New-Object psobject -Property @{
         Name = $Name; Elevated = ($level -eq 'Highest' -or $level -eq '1'); State = [string]$t.State
-        LastRun = $null; Result = $null; NextRun = $null
+        Enabled = $enabled; LastRun = $null; Result = $null; NextRun = $null
     }
     try {
         $i = Get-ScheduledTaskInfo -TaskName $Name -TaskPath '\' -ErrorAction Stop
@@ -1016,6 +1542,14 @@ function Start-OlafLoopDirect {
     param([string]$Dir)
     $scriptFile = Join-OlafPath $Dir 'script' 'start.ps1'
     Start-Process -FilePath (Get-OlafPowerShell) -ArgumentList (Get-OlafScriptArguments $scriptFile) -WorkingDirectory $Dir | Out-Null
+}
+
+# Starts the dashboard launcher directly, hidden (used when its task cannot be started).
+function Start-OlafDashboardDirect {
+    param([string]$Dir)
+    $scriptFile = Join-OlafPath $Dir 'script' 'dashboard.ps1'
+    Start-Process -FilePath (Get-OlafPowerShell) -ArgumentList (Get-OlafScriptArguments $scriptFile -Hidden) `
+        -WorkingDirectory $Dir -WindowStyle Hidden | Out-Null
 }
 
 # Autostart fallback: a shortcut in the Startup folder.
@@ -1093,6 +1627,222 @@ function Show-OlafWindow {
         return $false
     }
     return $false
+}
+
+# ----- Key input for the session window ----------------------------------------------
+#
+# "olaf send" types its message into the console of the session window with the
+# console functions of Windows: a process detaches from its own console (FreeConsole),
+# attaches to the one of the session (AttachConsole), opens its input (CONIN$) and
+# writes the text there as key events (WriteConsoleInput), each character as a Unicode
+# key press, so the keyboard layout does not matter. The text is written first; the
+# Enter key follows after a pause, when the program has taken the text in.
+# Claude Code shows a block of more than 800 characters that arrives at once as a
+# "[Pasted text]" placeholder and hands it to the model as pasted material, not as
+# words typed by the user. A longer message is therefore written in pieces of at most
+# 600 characters, a short pause apart: Claude Code shows them as one typed line.
+# No bracketed-paste markers are written around the text: the console cannot tell
+# whether the program has asked for them, and a program that has not would read the
+# first one as the Escape key.
+# The process that does it is a helper started for this only (the command
+# "console-input" of olaf.ps1), because a process can be attached to one console at a
+# time and the caller must keep its own.
+
+# The helper type, in C# (kept to what Windows PowerShell 5.1 compiles).
+# Type returns 0, or the step that failed: 21 access denied on the console, 22 console
+# not found, 23 input not opened, 24 text not written, 25 Enter not written.
+function Get-OlafConsoleInputSource {
+    return @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class OlafConsoleInput
+{
+    // INPUT_RECORD holding a KEY_EVENT_RECORD.
+    [StructLayout(LayoutKind.Explicit, Size = 20)]
+    public struct KeyRecord
+    {
+        [FieldOffset(0)] public ushort EventType;
+        [FieldOffset(4)] public int KeyDown;
+        [FieldOffset(8)] public ushort RepeatCount;
+        [FieldOffset(10)] public ushort VirtualKeyCode;
+        [FieldOffset(12)] public ushort VirtualScanCode;
+        [FieldOffset(14)] public ushort UnicodeChar;
+        [FieldOffset(16)] public uint ControlKeyState;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool FreeConsole();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool WriteConsoleInputW(IntPtr input, KeyRecord[] records, uint count, out uint written);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    // One key press (down, then up) for each character.
+    public static KeyRecord[] Keys(string text, ushort key, ushort scan)
+    {
+        KeyRecord[] records = new KeyRecord[text.Length * 2];
+        for (int i = 0; i < records.Length; i++)
+        {
+            records[i].EventType = 1;
+            records[i].KeyDown = (i % 2 == 0) ? 1 : 0;
+            records[i].RepeatCount = 1;
+            records[i].VirtualKeyCode = key;
+            records[i].VirtualScanCode = scan;
+            records[i].UnicodeChar = (ushort)text[i / 2];
+        }
+        return records;
+    }
+
+    private static bool Write(IntPtr input, string text, ushort key, ushort scan)
+    {
+        KeyRecord[] records = Keys(text, key, scan);
+        uint written;
+        return WriteConsoleInputW(input, records, (uint)records.Length, out written) && written == (uint)records.Length;
+    }
+
+    // Length of the next piece of text from position: at most piece characters. The
+    // cut is moved back (by 100 characters at most) while a space is next to it, so
+    // that a program that trims each piece does not join two words, and never falls
+    // between the two halves of a character outside the basic plane.
+    public static int Cut(string text, int position, int piece)
+    {
+        int length = text.Length - position;
+        if (length <= piece)
+        {
+            return length;
+        }
+        length = piece;
+        while (length > piece - 100 && length > 1
+            && (text[position + length - 1] == ' ' || text[position + length] == ' '))
+        {
+            length--;
+        }
+        if (length > 1 && char.IsLowSurrogate(text[position + length]))
+        {
+            length--;
+        }
+        return length;
+    }
+
+    public static int Type(uint processId, string text, int piece, int piecePause, int pause)
+    {
+        FreeConsole();
+        if (!AttachConsole(processId))
+        {
+            return Marshal.GetLastWin32Error() == 5 ? 21 : 22;
+        }
+        int result = 0;
+        // Read and write access, shared, existing object.
+        IntPtr input = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (input == new IntPtr(-1))
+        {
+            result = 23;
+        }
+        else
+        {
+            int position = 0;
+            while (position < text.Length && result == 0)
+            {
+                int length = Cut(text, position, piece);
+                if (!Write(input, text.Substring(position, length), 0, 0))
+                {
+                    result = 24;
+                }
+                position += length;
+                if (position < text.Length)
+                {
+                    Thread.Sleep(piecePause);
+                }
+            }
+            if (result == 0)
+            {
+                Thread.Sleep(pause);
+                // The Enter key: virtual key 13, scan code 28, character 13.
+                if (!Write(input, "\r", 13, 28))
+                {
+                    result = 25;
+                }
+            }
+            CloseHandle(input);
+        }
+        FreeConsole();
+        return result;
+    }
+}
+'@
+}
+
+# The helper process of "olaf send" (command "console-input"): reads the text from
+# standard input, types it into the console of the given process and ends with the
+# result as exit code (see Get-OlafConsoleInputSource; 26: the helper could not run).
+# It ends the process directly: after the change of console the usual exit of
+# PowerShell would work on a console that is no longer there.
+function Invoke-OlafConsoleInput {
+    param([string]$ProcessId)
+    $code = 26
+    try {
+        $number = [uint32]0
+        if ([uint32]::TryParse($ProcessId, [ref]$number) -and $number -gt 0) {
+            $text = Read-OlafStandardInput
+            if ($text -ne '') {
+                Add-Type -TypeDefinition (Get-OlafConsoleInputSource) -ErrorAction Stop
+                # A message that ends with a word starting with "@" can leave the program's
+                # list of file suggestions open, and Enter would then choose a suggestion
+                # instead of submitting the message: a typed space closes the list first.
+                if (($text -split ' ')[-1].StartsWith('@')) { $text += ' ' }
+                # Pieces of 600 characters, 200 milliseconds apart; Enter after one second.
+                $code = [OlafConsoleInput]::Type($number, $text, 600, 200, 1000)
+            }
+        }
+    } catch {
+        $code = 26
+    }
+    [Environment]::Exit($code)
+}
+
+# Types Text and Enter into the console of the process ProcessId, through the helper
+# process (Script is the path of olaf.ps1). Returns 0, or a code explained by
+# Get-OlafConsoleInputError.
+function Send-OlafConsoleText {
+    param([string]$Script, [int]$ProcessId, [string]$Text)
+    try {
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = Get-OlafPowerShell
+        $info.Arguments = (Get-OlafScriptArguments $Script) + " console-input $ProcessId"
+        $info.UseShellExecute = $false
+        # A console of its own, without a window: the one of the caller is not touched.
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardInput = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($info)
+        $discardedOutput = $p.StandardOutput.ReadToEndAsync()
+        $discardedError = $p.StandardError.ReadToEndAsync()
+        $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+        $bytes = $encoding.GetBytes($Text)
+        $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $p.StandardInput.BaseStream.Flush()
+        $p.StandardInput.Close()
+        if (-not $p.WaitForExit(40000)) {
+            Stop-OlafTree $p.Id
+            return 29
+        }
+        $null = $discardedOutput, $discardedError
+        return $p.ExitCode
+    } catch {
+        return 26
+    }
 }
 
 # ---------------------------------------------------------------------------

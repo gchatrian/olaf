@@ -606,11 +606,14 @@ Required programs:
   [ok]      bun     C:\Users\<user>\.bun\bin\bun.exe
 
 Working folder: C:\Users\<user>\olaf
-  [copied]  script\ (Common.ps1 start.ps1 nightly.ps1 olaf.ps1)
+  [copied]  script\ (Common.ps1 start.ps1 nightly.ps1 olaf.ps1 dashboard.ps1)
+  [copied]  script\scheduler\ (cli.js schedule.js scheduler.js)
+  [copied]  script\dashboard\ (server.js public\app.css public\app.js public\index.html)
   [created] script\compaction-prompt.md
   [created] olaf.conf
   [created] CLAUDE.md
   [created] journal\recent.md
+  [created] schedule\
 
 Autostart and nightly job (every day at 03:45):
   [ok]      scheduled task "olaf" (starts Olaf at login)
@@ -640,7 +643,7 @@ Meaning of the tags:
 | `[missing]` | A program is not present, or an operation failed (see "If it fails" below). |
 | `[note]` | Information, not an error. |
 | `[copied]` | The scripts of Olaf, placed in the folder `olaf\script`. They are replaced every time the installer is run. |
-| `[created]` | A file placed in the folder `olaf`. |
+| `[created]` | A file or a folder placed in the folder `olaf`. |
 | `[kept]` | A file that already existed and was not modified. It appears when the installer is run again to update Olaf. |
 | `[removed]` | A shortcut in the Startup folder, left by an earlier run of the installer and no longer needed, was deleted. |
 
@@ -690,14 +693,23 @@ olaf help
 ```text
 Usage: olaf COMMAND
 
-  status     show whether Olaf is running, and its configuration state
-  start      start Olaf
-  stop       stop Olaf until "olaf start" or the next login
-  restart    stop and start Olaf (required after editing olaf.conf)
-  show       bring Olaf's window to the foreground
-  compact    run the nightly job now (compact memory and restart)
-  log        show the last lines of the logs
-  help       show this list
+  status              show whether Olaf is running, and its configuration state
+  start               start Olaf and enable autostart
+  stop                stop Olaf until "olaf start" or the next login
+  restart             stop and start Olaf (required after editing olaf.conf)
+  show                bring Olaf's window to the foreground
+  compact             run the nightly job now (compact memory and restart)
+  log                 show the last lines of the logs
+  autostart on|off    enable or disable the start of Olaf at login
+  nightly on|off      enable or disable the scheduled nightly job
+                      ("on" also applies a new NIGHT_TIME)
+  schedule            list the scheduled activities ("olaf schedule help" for the other commands)
+  send TEXT           type a message into Olaf's session
+  dashboard           show the state of the web dashboard
+  dashboard on|off    start and enable the web dashboard, or stop and disable it
+  dashboard restart   restart the web dashboard
+  dashboard password  set the password of the web dashboard
+  help                show this list
 
 Working folder: C:\Users\<user>\olaf
 ```
@@ -852,6 +864,7 @@ Olaf "olaf" - folder C:\Users\<user>\olaf
                           Sign-in ends: between 2027-04-10 and 2027-04-13
   Telegram token:         configured
   Telegram plugin:        enabled in this folder
+  Dashboard:              off
 ```
 
 At this point the service is `stopped` and the window is `absent`, because Olaf has not been started yet. (If the service is reported as `running`, Olaf's window opened again at a Windows sign-in: step 8.1 covers this case.) The two lines to check are the last ones: the token must be `configured` and the plugin `enabled in this folder`. The value `configured` states only that a token was saved, not that it is the correct one: a wrong token shows in step 8.4, when the bot does not reply.
@@ -861,7 +874,7 @@ At this point the service is `stopped` and the window is `absent`, because Olaf 
 - *`Telegram plugin:` reports `not enabled`.* Step 7.2 was run from another folder. Repeat steps 7.1 and 7.2.
 - *`Telegram token:` reports `missing`.* Repeat steps 7.1 and 7.3 to 7.5, making sure that the whole token is pasted.
 - *`Claude login:` reports `not detected`.* The sign-in is missing or has expired: run `claude auth login`, or repeat step 4.3.
-- *`Autostart:` reports `disabled (run install.ps1 again)`, or `Next nightly job:` reports `not scheduled (run install.ps1 again)`.* Repeat steps 6.3 and 6.4.
+- *`Autostart:` reports `disabled (enable with: olaf autostart on)`, or `Next nightly job:` reports `disabled (enable with: olaf nightly on)`.* The scheduled task named in the line is not registered or is disabled. Run the command shown in parentheses, `olaf autostart on` or `olaf nightly on`. If it ends with an error, repeat steps 6.3 and 6.4.
 - *`Autostart:` reports `enabled (shortcut in the Startup folder)`.* This is the fallback described in step 6.4: no action is required.
 
 ### 7.7 Replace the token later
@@ -1099,6 +1112,7 @@ Olaf "olaf" - folder C:\Users\<user>\olaf
                           Sign-in ends: between 2027-04-10 and 2027-04-13
   Telegram token:         configured
   Telegram plugin:        enabled in this folder
+  Dashboard:              off
 ```
 
 The first line shows the technical name of the installation and the working folder of Olaf.
@@ -1236,7 +1250,7 @@ Are you back? How long has the computer been on?
 olaf status
 ```
 
-- *The `Autostart` line reports `disabled (run install.ps1 again)`.* Repeat steps 6.3 and 6.4, then repeat the check from step 10.1.
+- *The `Autostart` line reports `disabled (enable with: olaf autostart on)`.* Run `olaf autostart on`, then repeat the check from step 10.1. If the command ends with an error, repeat steps 6.3 and 6.4.
 - *Autostart is `enabled`, but Olaf's window did not open and the service is `stopped`.* Start Olaf with `olaf start`. Then read the output of `olaf log` and see [troubleshooting.md](troubleshooting.md).
 - *The service is `running`, but there is no answer on Telegram.* Run `olaf log`: if the last lines contain `Claude exited` several times, Claude Code cannot stay running (the most frequent cause is the sign-in: check the `Claude login` line of `olaf status`). See [troubleshooting.md](troubleshooting.md).
 
@@ -1417,6 +1431,8 @@ Olaf is installed, answers on Telegram, keeps the journal and starts again by it
 - **[usage.md](usage.md)**: daily use. What to ask, the `olaf` commands, what to do when the sign-in is about to expire, how to change the rules (`CLAUDE.md`) and the settings (`olaf.conf`, for example the model or the time of the nightly job), backup, moving to another computer and uninstalling.
 - **[security.md](security.md)**: what Olaf can do, the risks and how to reduce them. Read it before entrusting Olaf with anything important.
 - **[troubleshooting.md](troubleshooting.md)**: what to do when Olaf does not answer or something does not start.
+- **[scheduling.md](scheduling.md)**: scheduled activities. How to have Olaf carry out a request at a set time, once or regularly, for example a report every morning.
+- **[dashboard.md](dashboard.md)**: the optional web dashboard, a password-protected page from which Olaf can be started, stopped and configured in a browser. It is off after installation; the document explains how to turn it on and how to open it from other devices.
 
 ### 12.2 Command reference
 
@@ -1431,6 +1447,11 @@ All commands are entered **in PowerShell**. They are the same ones listed by `ol
 | `olaf show` | Brings Olaf's window to the foreground. |
 | `olaf compact` | Runs the nightly job now (compact memory and restart). |
 | `olaf log` | Shows the last lines of the logs. |
+| `olaf autostart on`, `olaf autostart off` | Enables or disables the start of Olaf at every Windows sign-in. |
+| `olaf nightly on`, `olaf nightly off` | Enables or disables the scheduled nightly job. `on` also applies a new time. |
+| `olaf schedule` | Lists the scheduled activities. With `show`, `add`, `on`, `off`, `run` or `remove`, manages them: see [scheduling.md](scheduling.md). |
+| `olaf send <text>` | Types one message into Olaf's session. Used by the scheduler to deliver the scheduled activities. |
+| `olaf dashboard` | Shows the state of the web dashboard. With `on`, `off`, `restart` or `password`, manages it: see [dashboard.md](dashboard.md). |
 | `olaf help` | Shows the list of commands. |
 
 ### 12.3 Update Olaf
@@ -1464,6 +1485,8 @@ from a PowerShell window (a restart requested through the assistant does not rel
 ```
 
 This is what the fourth command does. Enter `olaf restart` yourself, in PowerShell: do not ask Olaf to do it from Telegram. Entered by you, it closes and opens Olaf's window, so that all the new scripts are loaded; requested from Olaf, it restarts Claude only. With administrator privileges, step 11.5 applies.
+
+Because the update never modifies your rules, the report can contain a line that begins with `[note]` and says that `CLAUDE.md` has no rules for a function added by the new version, for example `CLAUDE.md has no rules for scheduled activities: see the usage guide to add them.` The text to add, and where, is in section 11 of [usage.md](usage.md), under "Rules for scheduled activities".
 
 Claude Code updates itself: no action is required.
 

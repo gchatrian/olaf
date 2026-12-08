@@ -28,6 +28,8 @@ The conventions are those of [Using Olaf](usage.md). Olaf's folder is `~/olaf` o
 - [12. Sign-in ends notice and expired login](#12-sign-in-ends-notice-and-expired-login)
 - [13. Reinstalling without losing the journal](#13-reinstalling-without-losing-the-journal)
 - [14. Reporting a problem](#14-reporting-a-problem)
+- [15. The web dashboard](#15-the-web-dashboard)
+- [16. Scheduled activities](#16-scheduled-activities)
 
 ## Standard diagnostics
 
@@ -43,10 +45,11 @@ The command summarizes the state of the installation. On Linux and macOS, read t
 | `tmux session:` | `present` | `absent`: Olaf is stopped, or it is restarting. |
 | `Claude running since:` | a date and a duration | `waiting to be relaunched`: Claude closed and is about to start again. If the value persists, go to [section 8](#8-olaf-restarts-continuously). |
 | `Autostart:` | `enabled`; on macOS `enabled (starts at login)` | Go to [section 7](#7-olaf-does-not-start-after-the-computer-restarts). |
-| `Last nightly job:` and `Next nightly job:` | a date and a time; on macOS the second row reads `every day at 03:45 (if the Mac is on)` | `with errors` or `not scheduled`: go to [section 10](#10-the-compact-memory-is-not-updated). `never run` is the expected value on the first day. |
+| `Last nightly job:` and `Next nightly job:` | a date and a time; on macOS the second row reads `every day at 03:45 (if the Mac is on)` | `with errors`, `not scheduled` or `disabled (enable with: olaf nightly on)`: go to [section 10](#10-the-compact-memory-is-not-updated). `never run` is the expected value on the first day. |
 | `Claude login:` | `Login method:` and `Sign-in ends:` with future dates | `not detected`, or past dates: go to [section 12](#12-sign-in-ends-notice-and-expired-login). |
 | `Telegram token:` | `configured` | `missing`: see [section 1](#1-olaf-does-not-reply-on-telegram), item C. |
 | `Telegram plugin:` | `enabled in this folder` | `not enabled`: see [section 1](#1-olaf-does-not-reply-on-telegram), item D. |
+| `Dashboard:` | `off`, or `on - ` followed by the address of the web dashboard | `on, but not running (see log/dashboard.log)`: go to [section 15](#15-the-web-dashboard). |
 
 On Windows the row `Window:` replaces `tmux session:`. Read the rows as follows.
 
@@ -55,15 +58,16 @@ On Windows the row `Window:` replaces `tmux session:`. Read the rows as follows.
 | `Service:` | `running` | `stopped`: the Olaf window is not open; start Olaf with `olaf start`. `running (as administrator)`: Olaf runs with administrator privileges and the command was run from a regular window; no action is needed. |
 | `Window:` | `open` | `absent`: Olaf is stopped. |
 | `Claude running since:` | a date and a duration | `waiting to be relaunched`: Claude closed and is about to start again. If the value persists, go to [section 8](#8-olaf-restarts-continuously). `unknown (it runs as administrator)`: Olaf runs with administrator privileges and the command was run from a regular window; no action is needed. |
-| `Autostart:` | `enabled (scheduled task "olaf")`, or `enabled (shortcut in the Startup folder)` | `disabled (run install.ps1 again)`: go to [section 7](#7-olaf-does-not-start-after-the-computer-restarts). |
-| `Last nightly job:` and `Next nightly job:` | a date and a time | `with errors`, `interrupted`, `error 0x…` or `not scheduled`: go to [section 10](#10-the-compact-memory-is-not-updated). `never run` is the expected value on the first day; `in progress` means the job is running now. |
+| `Autostart:` | `enabled (scheduled task "olaf")`, or `enabled (shortcut in the Startup folder)` | `disabled (enable with: olaf autostart on)`: go to [section 7](#7-olaf-does-not-start-after-the-computer-restarts). |
+| `Last nightly job:` and `Next nightly job:` | a date and a time | `with errors`, `interrupted`, `error 0x…`, `not scheduled` or `disabled (enable with: olaf nightly on)`: go to [section 10](#10-the-compact-memory-is-not-updated). `never run` is the expected value on the first day; `in progress` means the job is running now. |
 | `Claude login:` | `Login method:` and `Sign-in ends:` with future dates | `not detected`, or past dates: go to [section 12](#12-sign-in-ends-notice-and-expired-login). |
 | `Telegram token:` | `configured` | `missing`: see [section 1](#1-olaf-does-not-reply-on-telegram), item C. |
 | `Telegram plugin:` | `enabled in this folder` | `not enabled`: see [section 1](#1-olaf-does-not-reply-on-telegram), item D. |
+| `Dashboard:` | `off`, or `on - ` followed by the address of the web dashboard | `on, but not running (see log\dashboard.log)`: go to [section 15](#15-the-web-dashboard). |
 
 ### `olaf log`
 
-The command prints the last 40 lines of two logs: the service log (`log/service.log`), which records every start and exit of Claude, and the nightly log (`log/nightly.log`). Every line begins with a date and a time. The relevant lines are those that contain `ERROR` or `Warning`, and those reporting several times in a row that Claude exited.
+The command prints the last 40 lines of two logs: the service log (`log/service.log`), which records every start and exit of Claude, and the nightly log (`log/nightly.log`). Every line begins with a date and a time. The relevant lines are those that contain `ERROR` or `Warning`, and those reporting several times in a row that Claude exited. Two more blocks follow once the corresponding log has content: the log of the scheduled activities (`log/schedule.log`, see [section 16](#16-scheduled-activities)) and the log of the web dashboard (`log/dashboard.log`, see [section 15](#15-the-web-dashboard)).
 
 ### `olaf show`
 
@@ -90,8 +94,10 @@ Wait one minute and write to the bot again.
 | `Warning: the service started but the session has not appeared yet.` (Windows: `Warning: the start was requested but the loop has not appeared yet.`) | Wait 30 seconds (on macOS a restart can take that long) and run `olaf status`. If Olaf is still stopped, read `olaf log`. |
 | `Error: Olaf was not stopped.` (on macOS preceded by `Error: launchctl could not stop …`) | Olaf is still running. Wait a few seconds and repeat `olaf stop`. On macOS, run it from the Terminal of the Mac itself, not over a remote connection. |
 | `Error: launchctl could not load …` (macOS) | The command must be run from the Terminal of the Mac, with your user logged in to the desktop. Also check that the item for Olaf (it can be listed as `bash`) is enabled under **Allow in the Background** in **System Settings > General > Login Items** (**Login Items & Extensions** on recent versions of macOS). |
-| `Error: Olaf was not stopped.` or `Error: cannot start the scheduled task "olaf": …`, followed by a line that begins with `Olaf runs as administrator:` (Windows) | Olaf is installed with administrator privileges: the command must be run from a PowerShell window opened as administrator. See [section 11](#11-olaf-reports-that-it-lacks-administrator-privileges). |
+| `Error: Olaf was not stopped.`, `Error: cannot start the scheduled task "olaf": …` or another error of `olaf autostart`, `olaf nightly` or `olaf dashboard`, followed by a line that begins with `Olaf runs as administrator:` (Windows) | Olaf is installed with administrator privileges: the command must be run from a PowerShell window opened as administrator. See [section 11](#11-olaf-reports-that-it-lacks-administrator-privileges). |
 | `Error: the nightly job reported errors: …` | Go to [section 10](#10-the-compact-memory-is-not-updated). |
+| An error that mentions the dashboard | Go to [section 15](#15-the-web-dashboard). |
+| An error of `olaf schedule` or `olaf send`, or the message `Olaf is not ready to receive messages …` | Go to [section 16](#16-scheduled-activities). |
 
 ## 1. Olaf does not reply on Telegram
 
@@ -277,19 +283,19 @@ After switching the computer on, wait two or three minutes (the network can take
   sudo loginctl enable-linger $USER
   ```
 
-- `disabled (enable with: olaf start)`: run `olaf start`. Besides starting Olaf, it enables autostart again.
+- `disabled (enable with: olaf autostart on)`: autostart was turned off, with `olaf autostart off` or from the web dashboard. Run `olaf autostart on`, then `olaf start` if Olaf is stopped.
 
 **macOS.** Olaf starts when your user logs in to the Mac, not before. After a restart it stays stopped until someone logs in to the desktop.
 
 - For Olaf to come back unattended, automatic login is required (section 2 of the macOS installation guide; it is not available while FileVault is on). Also check that the Mac does not go to sleep (same section).
 - You are logged in, but the row `Service:` reads `stopped`: check under **Allow in the Background** in **System Settings > General > Login Items** (**Login Items & Extensions** on recent versions of macOS) that the item for Olaf (it can be listed as `bash`) has not been turned off, then run `olaf start`.
-- The row `Autostart:` reads `disabled (run install.sh again)`: run the installer again (section 6 of the installation guide), then `olaf start`.
+- The row `Autostart:` reads `disabled (enable with: olaf autostart on)`: autostart was turned off, with `olaf autostart off` or from the web dashboard. Run `olaf start`: besides starting Olaf, it enables autostart again.
 - The row `Service:` reads `loaded but not running`: run `olaf restart`, then `olaf log`.
 
 **Windows.** Olaf starts when your user signs in to Windows: its window opens on the desktop. After a restart (including those Windows performs for updates) it stays stopped until you sign in.
 
 - For Olaf to come back unattended, see automatic sign-in in section 2 of the Windows installation guide; the same section covers sleep.
-- The row `Autostart:` reads `disabled (run install.ps1 again)`: run the installer again (section 6 of the installation guide).
+- The row `Autostart:` reads `disabled (enable with: olaf autostart on)`: autostart was turned off, with `olaf autostart off` or from the web dashboard. Run `olaf autostart on`. If the command ends with an error, run the installer again (section 6 of the installation guide).
 - The row `Autostart:` begins with `enabled`, but after sign-in the Olaf window did not open: start Olaf with `olaf start`, then read `olaf log`.
 
 On all platforms: if the service is running but Olaf does not reply, go to [section 8](#8-olaf-restarts-continuously).
@@ -373,10 +379,11 @@ Look for one of these lines in the log. On Windows the paths inside the lines ar
 
 Other cases:
 
-- **The nightly job is not scheduled.** `Next nightly job: not scheduled`, or `Last nightly job: never run` after more than one day. Run the installer again.
+- **The nightly job is turned off.** `Next nightly job: disabled (enable with: olaf nightly on)`. The job was turned off with `olaf nightly off` or from the web dashboard. Run `olaf nightly on`: the command prints `Nightly job enabled: every day at 03:45.`, with the time set in `NIGHT_TIME`.
+- **The nightly job is not scheduled.** `Next nightly job:` begins with `not scheduled`, or `Last nightly job: never run` after more than one day. Run `olaf nightly on`. If the command ends with an error, run the installer again.
 - **On Windows the row `Last nightly job:` still reads `never run` after an `olaf compact`.** The row counts only the runs started automatically at the scheduled time. Runs started manually are in `olaf log`.
 - **The computer was off or asleep at that time.** On Linux the job is set to run at the first power-on afterward. On macOS it runs on wake if the Mac was asleep; if it was off, the job is skipped until the following night. On Windows it is set to run as soon as possible. On macOS and Windows your user must be logged in. A computer that hosts Olaf should stay on.
-- **`NIGHT_TIME` was changed and the installer was run again.** The nightly job does not run immediately: it runs at the new time.
+- **`NIGHT_TIME` was changed.** The new time is applied by `olaf nightly on` (section 7 of [Using Olaf](usage.md)), or at once when the time is saved from the web dashboard. The nightly job does not run immediately: it runs at the new time.
 - **The journal is empty.** Check with `ls ~/olaf/journal/days/` (on Windows `Get-ChildItem "$HOME\olaf\journal\days"`). If Olaf works but does not write the journal, check that `CLAUDE.md` still contains the section `Journal and memory`.
 
 To run the job immediately: `olaf compact` (on macOS the job runs in the background; follow it with `olaf log`).
@@ -413,7 +420,8 @@ If the command prints nothing, or asks for a password, they are not granted. On 
 **On Windows, after granting administrator privileges,** some commands must be run from a PowerShell window opened as administrator (right-click the **Start** button, then **Terminal (Admin)** or **Windows PowerShell (Admin)**):
 
 - `olaf stop` and `olaf start`: from a regular window they end with an error followed by `Olaf runs as administrator: …`;
-- the installer, to update or to change `NIGHT_TIME`, with `-Admin` at the end of the command, and the uninstaller;
+- `olaf autostart`, `olaf nightly` and, to turn on, turn off or restart the web dashboard or to change its password while it is on, `olaf dashboard`: from a regular window they end in the same way;
+- the installer, to update, with `-Admin` at the end of the command, and the uninstaller;
 - `olaf restart` after an update. From a regular window it restarts Claude only (it prints `Claude restarted: it starts again in about 10 seconds with the settings in olaf.conf.`): this is sufficient after a change to the rules or the settings, not after an update.
 
 ## 12. Sign-in ends notice and expired login
@@ -528,3 +536,256 @@ When asking for help (for example on the Issues page of the project's repository
 The output of `olaf status` is designed to be shared: it shows neither the token nor your email address. It does show the path of the folder, which contains your user name. The output of `olaf log` can contain what Claude replied during the compaction: reread it before pasting it.
 
 If the token may have been seen by someone else, replace it immediately with `/revoke` in BotFather: see [Security](security.md).
+
+## 15. The web dashboard
+
+This section applies only if the optional web dashboard is in use ([The web dashboard](dashboard.md)). Start with these two commands, in a terminal on Olaf's computer:
+
+```bash
+olaf dashboard
+```
+
+```bash
+olaf log
+```
+
+The first command reports the state of the dashboard:
+
+| Row | Normal value | Any other value |
+|---|---|---|
+| `State:` | `on, running` | `off`: the dashboard is turned off; turn it on with `olaf dashboard on`. `on, but not running (see log/dashboard.log)`: see [The dashboard does not start](#the-dashboard-does-not-start). `unknown (systemd/launchd not reachable)`: you are logged in as a different user; log in directly as the user who installed Olaf. |
+| `Address:` | the address to open in the browser, `http://127.0.0.1:8484` with the initial settings | With `DASHBOARD_ADDRESS=0.0.0.0` the row reads `http://<address of this computer>:8484`: replace the words in angle brackets with the address of Olaf's computer. |
+| `Reachable from:` | `this computer only` | `every network this computer is connected to` or `the address <address> only`: the dashboard accepts connections from other devices. If you did not choose this, set `DASHBOARD_ADDRESS=127.0.0.1` in `olaf.conf` and run `olaf dashboard restart`. |
+| `Password:` | `set` | `not set (run: olaf dashboard password)`: the dashboard cannot start without a password. |
+
+The second command prints, as its last block, the last lines of the dashboard log (`log/dashboard.log` in Olaf's folder). Every line has the form `<date> <time>  dashboard: <message>`. When the dashboard could not start, its last line ends with `not starting.` and states the reason.
+
+### The page does not open
+
+The browser reports that it cannot connect, that the site cannot be reached, or it waits without showing anything. Go through the items in order.
+
+**A. The dashboard is not running.** Run `olaf dashboard`. If the row `State:` does not read `on, running`, see the table above.
+
+**B. The address in the browser is not the one of the dashboard.** Compare it with the row `Address:`. The address begins with `http://`, not `https://`: a browser that changes it to `https://` shows a connection or security error. Type the complete address again, including `http://` and the port.
+
+**C. The browser is on another device and the dashboard listens on `127.0.0.1`.** The row `Reachable from:` reads `this computer only`. This is the initial setting: `127.0.0.1` in the browser of a phone or of another computer refers to that device, not to Olaf's computer. Use one of the methods in section 4 of [The web dashboard](dashboard.md).
+
+**D. An SSH tunnel is in use.** The page opens only while the terminal window with the `ssh -L` command is open and connected. If the connection dropped, run the `ssh -L` command again.
+
+**E. The dashboard listens on a Tailscale address.** Tailscale must be connected on Olaf's computer and on the device you are using. With this setting `http://127.0.0.1:8484` does not answer, not even on Olaf's computer: use the Tailscale address there too.
+
+**F. The dashboard listens on every network (`0.0.0.0`) and the page opens on Olaf's computer but not from another device.** The two devices are on different networks (a guest Wi-Fi network is usually separated from the main one), or a firewall on Olaf's computer blocks the port: see the end of section 4.3 of [The web dashboard](dashboard.md).
+
+### The dashboard does not start
+
+`olaf dashboard on` or `olaf dashboard restart` ends with one of these messages, or `olaf dashboard` reports `on, but not running`.
+
+| Message of the command | Cause and action |
+|---|---|
+| `Error: no dashboard password is set. Run: olaf dashboard password` | No password has been set, or the file `dashboard.auth` was deleted. Run `olaf dashboard password`, then `olaf dashboard on`. |
+| `Error: Bun not found (required by the dashboard). Install it (see the installation guide) and retry.` | Repeat the step of the installation guide that installs Bun, open a new terminal, and try again. |
+| An error stating that the dashboard files are missing or that `server.js` was not found, ending with `run install.sh again.` (Windows: `run install.ps1 again.`) | The dashboard files are not in Olaf's folder. Run the installer again (section 11 of [Using Olaf](usage.md)): it deletes nothing. |
+| `Error: the dashboard is off. Turn it on with: olaf dashboard on` | `olaf dashboard restart` restarts only a dashboard that is on. Run `olaf dashboard on`. |
+| `Error: the dashboard did not start. Last lines of log/dashboard.log:` followed by lines of the log | The reason is in the last of those lines: see the next table. |
+
+Reasons written in the dashboard log:
+
+| Line in `log/dashboard.log` | Cause and action |
+|---|---|
+| `port 8484 is already used by another program, not starting.` | Another program on the computer listens on that port. Choose another port: set `DASHBOARD_PORT` in `olaf.conf` to a free number from 1024 to 65535, for example `8585`, and run `olaf dashboard restart`. The address to open changes accordingly. |
+| `the address <address> is not available on this computer yet: trying again for two minutes.` | The value of `DASHBOARD_ADDRESS` is not one of the addresses of the computer at this moment. Either it is mistyped, or it is the Tailscale address and Tailscale is not connected. The dashboard tries again every five seconds for two minutes: if the address is right, connect Tailscale and the dashboard comes up by itself (verify with `olaf dashboard`). If the address is wrong, correct it in `olaf.conf` and run `olaf dashboard restart`. |
+| `the address <address> does not belong to this computer, not starting.` | The two minutes passed and the address is still not available: the dashboard stopped trying. Correct the value of `DASHBOARD_ADDRESS` or connect Tailscale, then run `olaf dashboard restart`. |
+| `no password is set (run: olaf dashboard password), not starting.` | Run `olaf dashboard password`. If the dashboard is on, the command restarts it. |
+| `cannot listen on <address>:<port> (<reason>), not starting.` | The system refused the address or the port; the text in parentheses is the reason given by the system. Restore the initial values (`DASHBOARD_ADDRESS=127.0.0.1`, `DASHBOARD_PORT=8484`) and run `olaf dashboard restart`. |
+| `<folder>/olaf.conf is missing, not starting.` | See `olaf.conf is missing` in the table [Errors printed by the `olaf` command](#errors-printed-by-the-olaf-command). |
+| `Bun not found, not starting.` | As for the message `Bun not found` in the table above. |
+| `DASHBOARD_ADDRESS=<value> in olaf.conf is not valid: using 127.0.0.1.` or `DASHBOARD_PORT=<value> in olaf.conf is not valid: using 8484.` | Not an error that prevents the start: the value in `olaf.conf` was not usable and the initial value was used instead. Correct the line in `olaf.conf` and run `olaf dashboard restart`. |
+
+**The dashboard was running and did not come back after the computer restarted.** When `DASHBOARD_ADDRESS` is the Tailscale address, the dashboard can start before Tailscale is connected. It then waits for the address for two minutes and comes up by itself. If Tailscale connected later than that, the log ends with `does not belong to this computer, not starting.`: run `olaf dashboard restart`. On macOS and Windows the dashboard, like Olaf, starts only when your user logs in.
+
+### Sign-in is refused
+
+| Message on the sign-in page | Cause and action |
+|---|---|
+| `Wrong password.` | The password is not the one set with `olaf dashboard password`. Check the keyboard layout and Caps Lock, and type it again. |
+| `Too many failed attempts. Wait ten minutes and try again.` | After 5 wrong passwords from the same address within ten minutes, sign-in from that address is refused, also with the correct password; after 30 wrong passwords in total, it is refused from every address. Wait ten minutes, or run `olaf dashboard restart` in a terminal on Olaf's computer: a restart clears the count. If the wrong attempts were not yours, read the lines `failed sign-in from` in the dashboard log and see the incident response in [Security](security.md). |
+
+**The password is forgotten.** It cannot be recovered: only a hash of it is stored. Set a new one in a terminal on Olaf's computer; the old password is not needed.
+
+```bash
+olaf dashboard password
+```
+
+The command prints `Dashboard password set.` and, if the dashboard is on, restarts it. Sign in with the new password.
+
+### The page asks for the password again
+
+The sign-in page appears while you are using the dashboard. A sign-in ends in these cases:
+
+- 12 hours have passed since you signed in;
+- the dashboard was restarted: with `olaf dashboard restart`, by an update of Olaf, or because the computer restarted;
+- the password was changed with `olaf dashboard password`;
+- the address or the port in the browser changed: a sign-in is valid for the address at which it was made.
+
+Sign in again. If none of the cases applies, read the dashboard log: a line `listening on` at that time shows that the dashboard restarted.
+
+### An operation or a change is refused
+
+| Message on the page | Cause and action |
+|---|---|
+| `Another operation is still running. Wait for it to finish.` | The dashboard runs one `olaf` command at a time, and one was started from another browser tab or device, or is not finished yet. The operation panel shows it. Wait for **Done** or **Failed**, then repeat. A nightly job started with **Run now** can take several minutes. |
+| `Another operation is still running. Wait for it to finish, then save again.` | The same, while saving a new time for the nightly job: the time cannot be applied until the running operation has finished. Nothing was saved. Select **Save** again afterward. |
+| `CLAUDE.md was changed in the meantime, by Olaf or from a terminal. Reload it, then make your change again.` (or the same message for `script/compaction-prompt.md`) | The file was modified after the page loaded it, and saving would overwrite that modification. If your text is long, copy it elsewhere first. Select **Reload**, then make the change again on the current version. |
+| `CLAUDE.md cannot be empty.` (or the same message for `script/compaction-prompt.md`) | An empty document is not saved. |
+| `The text is too long (the limit is 256 KB).` | Shorten the text. |
+| `CLAUDE.md was not found in the working folder.` (or the same message for `script/compaction-prompt.md`) | The file is missing from Olaf's folder. Run the installer again: it creates the missing file from the original and does not touch the others. |
+| `The value of <KEY> is not valid.` | The value entered for that setting was refused and nothing was saved. The accepted values are in section 5.4 of [The web dashboard](dashboard.md). |
+| A message about a scheduled activity, for example `An activity with the ID "<id>" already exists. Choose another ID.` or `The activity "<id>" was changed in the meantime, by Olaf or from a terminal. Reload the list, then make your change again.` | The messages of the **Schedule** section are listed, with their remedies, in section 5.3 of [The web dashboard](dashboard.md). |
+| `Request refused.` or `Request refused: it comes from another site.` | The request did not come from the dashboard's own page. Reload the page in the browser and repeat. If the dashboard is reached through a proxy or another program that rewrites the address, open it directly at the address shown by `olaf dashboard`. |
+| `Internal error: see log/dashboard.log.` | An unexpected error. Read the last lines of the dashboard log (`olaf log`), run `olaf dashboard restart`, and repeat. |
+
+**The operation panel ends with `Failed (exit code …)`.** The `olaf` command run by the dashboard ended with an error. The panel shows its output, which is the same text the command prints in a terminal: look the message up in the table [Errors printed by the `olaf` command](#errors-printed-by-the-olaf-command) or in the section of this document for that symptom.
+
+### The state cannot be read, or the dashboard does not answer
+
+| Message on the page | Cause and action |
+|---|---|
+| `The dashboard does not answer. Check that Olaf's computer is on and reachable.` | The browser no longer reaches the dashboard: the computer is off or asleep, the network, the SSH tunnel or Tailscale dropped, or the dashboard was turned off or is restarting. The page tries again by itself every few seconds. If the message stays, go to [The page does not open](#the-page-does-not-open). |
+| `The state could not be read:` followed by some text | The dashboard runs `olaf status` to read the state, and the command ended with an error: the text that follows is its output. The usual case is `Error: <folder>/olaf.conf is missing.`: see the table [Errors printed by the `olaf` command](#errors-printed-by-the-olaf-command). Run `olaf status` in a terminal to see the same error. |
+
+### A change made from the dashboard has no effect
+
+- **Model, reasoning effort, permissions, browser use, rules.** They are read by the assistant when it starts. The notice at the top of the page says that a restart is needed: select **Restart now**, or run `olaf restart`.
+- **Instructions for the nightly summary and days of journal in the memory.** They are used at the next run of the nightly job.
+- **Scheduled activities.** A change is used within 15 seconds, but activities run only while Olaf is running: see [section 16](#16-scheduled-activities).
+- **Time of the nightly job.** If the nightly job is off (**Run every night** is off), the new time is saved and applies when the job is turned on again.
+- **Address and port of the dashboard.** They are changed in `olaf.conf` and applied by `olaf dashboard restart`.
+
+### Undoing a change
+
+Before each change the dashboard copies the previous version of the file to the `log` folder in Olaf's folder: `olaf.previous.conf`, `CLAUDE.previous.md`, `compaction-prompt.previous.md`. Only the last previous version of each file is kept. To put one back, copy it over the current file, as described in section 9 of [The web dashboard](dashboard.md), then run `olaf restart`.
+
+## 16. Scheduled activities
+
+This section applies to the activities Olaf carries out at a set time ([Scheduled activities](scheduling.md)). Start with these two commands, in a terminal on Olaf's computer:
+
+```bash
+olaf schedule
+```
+
+```bash
+olaf log
+```
+
+The first command lists the activities with their state, their next run and the outcome of their last run. The second prints, among its blocks, the last lines of the log of the scheduler (`log/schedule.log` in Olaf's folder), where every delivery and every skipped run is recorded.
+
+| In `olaf schedule` | Normal value | Any other value |
+|---|---|---|
+| `Scheduler:` | `running` | `not running (it runs while Olaf is running)`: see [The scheduler is not running](#the-scheduler-is-not-running). |
+| Column `State` | `on` | `off`: the activity is suspended; turn it on with `olaf schedule on <id>`. `error` followed by a reason: the file of the activity is not valid, see [An activity is listed with an error](#an-activity-is-listed-with-an-error). |
+| Column `Next run` | a date and a time | `disabled`: the activity is off. `done`: a single run whose time is past. `none`: the time does not occur in the next five years, for example day 30 of February. |
+| Column `Last run` | a date and a time followed by `delivered`; `never` for an activity that has not run yet | `missed`: see [A run is reported as missed](#a-run-is-reported-as-missed). `failed`: see [A run is reported as failed](#a-run-is-reported-as-failed). |
+
+### The scheduler is not running
+
+The scheduler has no service of its own: it starts and stops together with Olaf.
+
+**A. Olaf is stopped.** `olaf status` reports `Service: stopped`. Start Olaf with `olaf start`, wait half a minute and run `olaf schedule` again. If Olaf does not stay running, go to [section 8](#8-olaf-restarts-continuously).
+
+**B. Olaf is running, and after one minute the scheduler is still reported as not running.** Run `olaf log` and read the first block, the service log. The lines are quoted as they appear on Linux and macOS; on Windows they begin with `loop:` instead of `service:` and name `install.ps1`.
+
+| Line in `log/service.log` | Cause and action |
+|---|---|
+| `service: Bun not found, scheduled activities will not run.` | Bun is not installed, or it is not found by the service. Repeat the step of the installation guide that installs Bun, then run `olaf restart`. |
+| A line that ends with `scheduler.js not found, scheduled activities will not run (run install.sh again).` | The scheduler files are missing from Olaf's folder. Run the installer again (section 11 of [Using Olaf](usage.md)), then restart Olaf as described there. |
+| `service: the scheduler has stopped, starting it again.` | The scheduler ended and was started again. No action is needed unless the next line follows. |
+| `service: the scheduler keeps stopping: scheduled activities will not run until Olaf is restarted (see log/schedule.log).` | The scheduler ended several times in a row. Read the last lines of the block `log/schedule.log` for the reason, then run `olaf restart`. |
+
+**C. Olaf was updated from a version without scheduled activities and has not been restarted since.** The scheduler is started by the new scripts: restart Olaf as described in section 11 of [Using Olaf](usage.md) (`olaf restart` on Linux and Windows, `olaf stop` followed by `olaf start` on macOS).
+
+### An activity did not run at its time
+
+Go through the items in order.
+
+1. **The scheduler was not running.** See above. Activities run only while Olaf is running.
+2. **The activity is off.** Its state is `off`: run `olaf schedule on <id>`.
+3. **Its file is not valid.** Its state is `error`: see [An activity is listed with an error](#an-activity-is-listed-with-an-error).
+4. **The run was missed or failed.** The column `Last run` says so: see the two sections below.
+5. **The time is not the one intended.** The column `When` shows in words how the time was understood, and `Next run` the next date and time. An hour is written on the 24-hour clock (`19`, not `7`, for seven in the evening); in the day-of-week field `1` is Monday and `0` or `7` is Sunday; all times are those of the clock and time zone of Olaf's computer. Check the clock with `date` (on Windows `Get-Date`). The notation is described in section 6 of [Scheduled activities](scheduling.md).
+6. **The run was delivered.** The column `Last run` ends with `delivered`: go to [A run was delivered, but nothing arrived on Telegram](#a-run-was-delivered-but-nothing-arrived-on-telegram).
+
+### A run is reported as missed
+
+The log contains a line of this form:
+
+```text
+2027-03-15 03:46:20  schedule: missed "morning-report" (it was due at 2027-03-15 03:30): Olaf was not ready in time.
+```
+
+At the time of the activity, and for the 15 minutes that followed, Olaf could not receive the request: it was stopped or restarting, or the computer was off or asleep. A missed run is not carried out later.
+
+- To carry it out now, run `olaf schedule run <id>`.
+- If it happens repeatedly at the same time, compare that time with the time of the nightly job (`Next nightly job:` in `olaf status`): the nightly job ends by restarting Olaf. Move the activity away from it (section 6.4 of [Scheduled activities](scheduling.md)).
+- If it happens in the morning or after periods without use, the computer goes to sleep. Disable sleep as described in section 2 of the installation guide for your platform. On macOS and Windows, Olaf also stops when your user logs out.
+- A line `"<id>" is due (<time>) but Olaf is not ready: waiting up to 15 minutes.` that is followed by `delivered` is not a problem: the request was delivered late, within the 15 minutes.
+
+### A run is reported as failed
+
+The log contains a line that begins with `failed "<id>"` and ends with the reason: the message of the `olaf send` command, which types the request into Olaf's session. Run `olaf schedule run <id>` to see the same message in the terminal.
+
+| Reason | Cause and action |
+|---|---|
+| `Error: the message must be a single line without control characters.` | The name or the request of the activity contains a character that cannot be typed, usually pasted from another program. Open the file of the activity (section 7 of [Scheduled activities](scheduling.md)) and type the text again. |
+| `Error: another message is being typed into the session: retry in a moment.` | Another delivery was in progress for more than 20 seconds. Run `olaf schedule run <id>`. |
+| `Error: tmux could not type the message into the session.` or `Error: the message was typed but tmux could not submit it.` (Linux and macOS) | The session closed during the delivery. Check with `olaf status` that Olaf is running, then run `olaf schedule run <id>`. After the second message, open the session with `olaf show`: if the text of the request is on the input line, press Enter to submit it. |
+| A message that begins with `Error: the message could not be typed`, or `Error: the message was typed but could not be submitted.` (Windows) | The request could not be written into the Olaf window. Check that the window is open (`olaf status` reports `Window: open`), then run `olaf schedule run <id>`. If the message ends with `access to the session window was denied.` and is followed by a line that begins with `Olaf runs as administrator:`, the command was run from a regular window while Olaf runs with administrator privileges: repeat it from a PowerShell window opened as administrator. After the second message, look at the Olaf window: if the text of the request is on the input line, press Enter there to submit it. |
+| `the command did not finish within 60 seconds` | The delivery did not complete. Run `olaf restart`, then `olaf schedule run <id>`. |
+| Another message that begins with `Error:` | Look it up in the table [Errors printed by the `olaf` command](#errors-printed-by-the-olaf-command). |
+
+A failed run is not attempted again by itself; the activity runs at its next scheduled time.
+
+### A run was delivered, but nothing arrived on Telegram
+
+`delivered` means that the request was typed into Olaf's session. Open the session to see what happened next:
+
+```bash
+olaf show
+```
+
+The line of the request begins with `[Scheduled activity "<name>"]`. To leave the screen on Linux and macOS, press **Ctrl+b**, release, then press **d**. On Windows the command brings the Olaf window to the foreground: read it, then minimize it without closing it.
+
+- **Olaf is working on the request.** Wait for it to finish.
+- **Olaf asked for a confirmation and is waiting.** The request needs a critical operation: the question is in your chat on Telegram. Answer there.
+- **The session is waiting on a question of Claude Code.** Go to [section 9](#9-olafs-session-is-waiting-on-a-question).
+- **Olaf answered on the screen and not on Telegram, or did not treat the line as a request.** The rules in `CLAUDE.md` do not mention the scheduled activities: they still say that orders come only from Telegram, and they give no instruction to write to your chat when no Telegram message precedes the request. This is the case of an installation made before the scheduled activities existed: the installer reports it with the line `[note]    CLAUDE.md has no rules for scheduled activities: see the usage guide to add them.` Add the rules as described under "Rules for scheduled activities" in section 11 of [Using Olaf](usage.md), then run `olaf restart`.
+- **Nothing on the screen refers to the request.** Olaf was restarted after the delivery: a restart opens a new session with an empty screen. Read the journal of the day to see whether the request was carried out; if not, run `olaf schedule run <id>`.
+
+### An activity is listed with an error
+
+The state of the activity is `error`, followed by the reason; the log contains `"<id>" is not valid and will not run:` with the same reason. The file `schedule/<id>.md` in Olaf's folder was edited by hand and no longer has the expected form. The reasons and their corrections are in section 7 of [Scheduled activities](scheduling.md). Correct the file with a text editor, or select **Edit** in the **Schedule** section of the dashboard, correct the fields and save. Then run `olaf schedule`: a valid activity is listed with its time and its next run.
+
+A file that does not appear in the list at all has a name that is not an ID followed by `.md`: lowercase letters, digits and hyphens only, for example `morning-report.md`.
+
+### Errors of `olaf schedule` and `olaf send`
+
+| Message | Cause and action |
+|---|---|
+| `Unknown command: schedule` or `Unknown command: send`, followed by the list of commands | The installed scripts do not include the scheduled activities. Update Olaf (section 11 of [Using Olaf](usage.md)). |
+| `Error: Bun not found (required by the scheduled activities). Install it (see the installation guide) and retry.` | Repeat the step of the installation guide that installs Bun, open a new terminal, and try again. |
+| An error that names the file `cli.js` and ends with `run install.sh again.` (Windows: `run install.ps1 again.`) | The scheduler files are missing from Olaf's folder. Run the installer again: it deletes nothing. |
+| `Olaf is not ready to receive messages (it is not running, or it has just started).` | Printed by `olaf send` and by `olaf schedule run`. Olaf is stopped, or Claude started less than 20 seconds ago. Check with `olaf status`, start Olaf if needed, wait half a minute and repeat. |
+| `Error: no message given. Use: olaf send TEXT` | Write the text after `olaf send`, in quotes. |
+| `Error: the message is <n> characters long: the limit is 5000.` | Shorten the text. |
+| `Error: there is no activity "<id>". List the activities with: olaf schedule` | The ID is not the one of an existing activity. Read it in the first column of `olaf schedule`. |
+| `Error: use: olaf schedule add [--name NAME] ID WHEN TEXT   (see: olaf schedule help)` | A part of the command is missing. The time must be one argument, in quotes: `"0 8 * * *"`. |
+| A message that contains `is not a valid schedule:` | The time is not written correctly; the rest of the message says which field is wrong. See section 6 of [Scheduled activities](scheduling.md). |
+
+The other messages of `olaf schedule` are listed in section 10 of [Scheduled activities](scheduling.md).
+
+### An activity asked on Telegram is not in the list
+
+Olaf saves an activity only after you have confirmed it. Look at the chat: if Olaf described the activity and asked for your confirmation, answer; without an explicit confirmation nothing is saved. If Olaf answered that it does not know how to schedule an activity, the rules do not mention the scheduled activities: add them as described under "Rules for scheduled activities" in section 11 of [Using Olaf](usage.md), then run `olaf restart`.
+
+### An activity you did not create is in the list, or a request you did not schedule was carried out
+
+Treat it as a security incident. Turn the activity off with `olaf schedule off <id>`, read its request with `olaf schedule show <id>`, and follow the incident response in [Security](security.md): the dashboard log shows whether the activity was created from the dashboard, and the journal whether Olaf created it.

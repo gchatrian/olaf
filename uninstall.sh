@@ -3,7 +3,8 @@
 #
 #   ./uninstall.sh [--id ID]
 #
-# Stops Olaf and removes autostart, the nightly job and the command ~/.local/bin/<ID>.
+# Stops Olaf and removes autostart, the nightly job, the web dashboard service and
+# the command ~/.local/bin/<ID>.
 # The working folder is NOT touched: journal, memory, rules and settings stay in place.
 
 set -u
@@ -71,7 +72,7 @@ echo
 # Linux: stops and removes the systemd user units.
 uninstall_systemd() {
     local unit
-    for unit in "$ID-nightly.timer" "$ID-nightly.service" "$ID.service"; do
+    for unit in "$ID-dashboard.service" "$ID-nightly.timer" "$ID-nightly.service" "$ID.service"; do
         if [ -f "$UNIT_DIR/$unit" ]; then
             found=yes
             systemctl --user disable --now --quiet "$unit" >/dev/null 2>&1
@@ -80,7 +81,8 @@ uninstall_systemd() {
         fi
     done
     systemctl --user daemon-reload
-    systemctl --user reset-failed "$ID.service" "$ID-nightly.service" "$ID-nightly.timer" >/dev/null 2>&1
+    systemctl --user reset-failed "$ID.service" "$ID-nightly.service" "$ID-nightly.timer" \
+        "$ID-dashboard.service" >/dev/null 2>&1
     # The file where systemd records the last timer run: left in place, it would
     # make a new installation run the nightly job at once.
     rm -f "$(systemd_nightly_stamp)"
@@ -92,9 +94,10 @@ uninstall_launchd() {
     local plist
     # If launchctl cannot unload a job, the plist is removed anyway (so the job does
     # not start at the next login) and the problem is reported at the end.
+    launchd_unload "$(launchd_dashboard_label)" || problems=yes
     launchd_unload "$(launchd_nightly_label)" || problems=yes
     launchd_unload "$(launchd_label)" || problems=yes
-    for plist in "$(launchd_nightly_plist)" "$(launchd_plist)"; do
+    for plist in "$(launchd_dashboard_plist)" "$(launchd_nightly_plist)" "$(launchd_plist)"; do
         if [ -f "$plist" ]; then
             found=yes
             rm -f "$plist"

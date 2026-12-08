@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template of the LaunchAgent for Olaf's web dashboard (macOS).
+  "olaf dashboard on" copies it to ~/Library/LaunchAgents/local.{{ID}}.dashboard.plist,
+  replacing the placeholders with absolute paths (launchd expands neither ~ nor $HOME),
+  and loads it; "olaf dashboard off" unloads it and removes the file.
+  KeepAlive with SuccessfulExit false: the server exits with 0 when it cannot start
+  because of its configuration (no password, port in use), so it is not relaunched
+  in a loop; after a crash it is relaunched.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.{{ID}}.dashboard</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>{{DIR}}/script/dashboard.sh</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>{{DIR}}</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>{{HOME}}/.local/bin:{{HOME}}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>HOME</key>
+		<string>{{HOME}}</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>StandardOutPath</key>
+	<string>{{DIR}}/log/dashboard.launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>{{DIR}}/log/dashboard.launchd.log</string>
+</dict>
+</plist>

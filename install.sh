@@ -5,13 +5,16 @@
 #
 # Steps:
 #   1. checks the required programs (claude, bun, tmux);
-#   2. creates the working folder (default ~/olaf), copies the scripts and creates
-#      from the templates ONLY the files that are missing (CLAUDE.md, olaf.conf,
+#   2. creates the working folder (default ~/olaf), copies the scripts, the
+#      scheduler, the web dashboard and the service templates, and creates from the
+#      templates ONLY the files that are missing (CLAUDE.md, olaf.conf,
 #      journal/recent.md...): existing files, journal included, are never overwritten;
 #   3. registers autostart and the nightly job
 #      (Linux: systemd user units; macOS: LaunchAgents);
 #   4. creates the command ~/.local/bin/<ID> (normally "olaf").
 # It does NOT start Olaf: run "olaf start" after connecting Telegram.
+# The web dashboard is copied but stays off until "olaf dashboard on"; if it is
+# already on, it is restarted with the new files.
 # Safe to run again at any time, for example to update the scripts.
 
 set -u
@@ -19,10 +22,13 @@ set -u
 REPO=$(cd "$(dirname "$0")" && pwd -P)
 ORIGINAL_PATH=$PATH   # to tell whether ~/.local/bin is already in the user's PATH
 
-if [ ! -f "$REPO/unix/script/common.sh" ]; then
-    echo "Error: $REPO/unix/script/common.sh not found. Run install.sh from the repository folder." >&2
-    exit 1
-fi
+for required in unix/script/common.sh scheduler/scheduler.js dashboard/server.js \
+        dashboard/public/index.html; do
+    if [ ! -f "$REPO/$required" ]; then
+        echo "Error: $REPO/$required not found. Run install.sh from the repository folder." >&2
+        exit 1
+    fi
+done
 # Shared functions (olaf.conf parsing, systemd/launchd control, ...).
 # shellcheck source=unix/script/common.sh
 . "$REPO/unix/script/common.sh"
@@ -145,6 +151,7 @@ if ! valid_time "$night_time"; then
     exit 1
 fi
 ID="$id"
+NIGHT_TIME="$night_time"   # read by generate (common.sh)
 
 # The command ~/.local/bin/<ID> must not replace a program that is not Olaf's
 # (for example with --id claude).
@@ -238,13 +245,36 @@ fi
 # On Linux, a unit with the same name shipped by the system (for example --id dbus)
 # would be overridden by ours in ~/.config/systemd/user.
 if [ "$PLATFORM" = linux ]; then
-    for unit in "$ID.service" "$ID-nightly.service" "$ID-nightly.timer"; do
+    for unit in "$ID.service" "$ID-nightly.service" "$ID-nightly.timer" "$ID-dashboard.service"; do
         if [ ! -f "$UNIT_DIR/$unit" ] && systemctl --user cat "$unit" >/dev/null 2>&1; then
             error "a system service named \"$unit\" already exists: Olaf's unit would override it."
             echo "  Choose another name with the --id option. No changes were made." >&2
             exit 1
         fi
     done
+fi
+
+# An installation that is already registered (its command points to this folder)
+# keeps the choices made with "olaf autostart off" and "olaf nightly off".
+# Linux: the unit is there but disabled. macOS: the plist was removed, and the
+# installed templates show that the folder already has the on/off commands.
+keep_autostart_off=no
+keep_nightly_off=no
+registered=$(readlink "$LINK" 2>/dev/null)
+registered=${registered%/script/olaf.sh}
+if [ "$updating" = yes ] && [ -n "$registered" ] \
+        && [ "$(real_path "$registered")" = "$(real_path "$WORK_DIR")" ]; then
+    if [ "$PLATFORM" = linux ]; then
+        if [ -f "$UNIT_DIR/$ID.service" ] && ! systemd_enabled; then
+            keep_autostart_off=yes
+        fi
+        if [ -f "$UNIT_DIR/$ID-nightly.timer" ] && ! systemd_nightly_enabled; then
+            keep_nightly_off=yes
+        fi
+    elif [ -f "$(template_dir)/session.plist" ]; then
+        launchd_installed || keep_autostart_off=yes
+        launchd_nightly_enabled || keep_nightly_off=yes
+    fi
 fi
 
 # --- 2. Working folder -------------------------------------------------------
@@ -297,7 +327,10 @@ create_if_missing() {
 echo "Working folder: $WORK_DIR"
 new_dir=no
 [ -d "$WORK_DIR" ] || new_dir=yes
-if ! mkdir -p "$WORK_DIR/journal/days" "$WORK_DIR/script" "$WORK_DIR/log"; then
+new_schedule=no
+[ -d "$WORK_DIR/schedule" ] || new_schedule=yes
+if ! mkdir -p "$WORK_DIR/journal/days" "$WORK_DIR/schedule" "$WORK_DIR/script/scheduler" \
+        "$WORK_DIR/script/dashboard/public" "$WORK_DIR/script/templates" "$WORK_DIR/log"; then
     error "cannot create the folder $WORK_DIR."
     exit 1
 fi
@@ -307,13 +340,57 @@ if [ "$new_dir" = yes ]; then
     chmod 700 "$WORK_DIR"
 fi
 
-for script in common.sh start.sh service.sh nightly.sh olaf.sh; do
+for script in common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh; do
     if ! safe_copy "$REPO/unix/script/$script" "$WORK_DIR/script/$script" 755; then
         error "cannot copy $script to $WORK_DIR/script/."
         exit 1
     fi
 done
-echo "  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh)"
+echo "  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh)"
+
+# The scheduler of the scheduled activities. The dashboard loads one of its files
+# (../scheduler/schedule.js): the two folders sit side by side under script/.
+scheduler_files=""
+for file in "$REPO"/scheduler/*.js; do
+    [ -f "$file" ] || continue
+    if ! safe_copy "$file" "$WORK_DIR/script/scheduler/$(basename "$file")" 644; then
+        error "cannot copy $(basename "$file") to $WORK_DIR/script/scheduler/."
+        exit 1
+    fi
+    scheduler_files="${scheduler_files:+$scheduler_files }$(basename "$file")"
+done
+echo "  [copied]  script/scheduler/ ($scheduler_files)"
+
+# The web dashboard: the server and the files of its pages.
+if ! safe_copy "$REPO/dashboard/server.js" "$WORK_DIR/script/dashboard/server.js" 644; then
+    error "cannot copy server.js to $WORK_DIR/script/dashboard/."
+    exit 1
+fi
+for page in "$REPO"/dashboard/public/*; do
+    [ -f "$page" ] || continue
+    if ! safe_copy "$page" "$WORK_DIR/script/dashboard/public/$(basename "$page")" 644; then
+        error "cannot copy $(basename "$page") to $WORK_DIR/script/dashboard/public/."
+        exit 1
+    fi
+done
+echo "  [copied]  script/dashboard/ (server.js public/)"
+
+# The service templates of this system: the olaf command writes the services again
+# from these copies ("olaf autostart", "olaf nightly", "olaf dashboard").
+if [ "$PLATFORM" = linux ]; then
+    templates="session.service nightly.service nightly.timer dashboard.service"
+    template_source="$REPO/unix/systemd"
+else
+    templates="session.plist nightly.plist dashboard.plist"
+    template_source="$REPO/unix/launchd"
+fi
+for template in $templates; do
+    if ! safe_copy "$template_source/$template" "$WORK_DIR/script/templates/$template" 644; then
+        error "cannot copy $template to $WORK_DIR/script/templates/."
+        exit 1
+    fi
+done
+echo "  [copied]  script/templates/ ($templates)"
 
 create_if_missing "$WORK_DIR/script/compaction-prompt.md" "script/compaction-prompt.md" \
     < "$REPO/template/compaction-prompt.md"
@@ -327,31 +404,17 @@ substitute '{{NAME}}' "$name" < "$REPO/template/CLAUDE.md" \
     | create_if_missing "$WORK_DIR/CLAUDE.md" "CLAUDE.md"
 
 create_if_missing "$WORK_DIR/journal/recent.md" "journal/recent.md" < "$REPO/template/recent.md"
+if [ "$new_schedule" = yes ]; then
+    echo "  [created] schedule/"
+fi
+# Rules written before the scheduled activities existed do not mention them.
+# CLAUDE.md belongs to the user and is never modified: only a note.
+if ! grep -q '^# Scheduled activities' "$WORK_DIR/CLAUDE.md" 2>/dev/null; then
+    echo "  [note]    CLAUDE.md has no rules for scheduled activities: see the usage guide to add them."
+fi
 echo
 
 # --- 3. Autostart and nightly job --------------------------------------------
-
-HOUR=${night_time%%:*}
-MINUTE=${night_time#*:}
-
-# generate TEMPLATE DEST [xml] : copies a unit/plist template, filling in the
-# placeholders. With "xml" the paths are escaped for the plist XML (& < >).
-# Explicit mode 644: launchd rejects a plist writable by others (for example with
-# umask 002), with an error that does not say so.
-generate() {
-    local d="$WORK_DIR" h="$HOME"
-    if [ "${3:-}" = xml ]; then
-        d=$(printf '%s' "$d" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-        h=$(printf '%s' "$h" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    fi
-    substitute '{{ID}}' "$ID" < "$1" \
-        | substitute '{{DIR}}' "$d" \
-        | substitute '{{NIGHT_TIME}}' "$night_time" \
-        | substitute '{{HOME}}' "$h" \
-        | substitute '{{HOUR}}' "$((10#$HOUR))" \
-        | substitute '{{MINUTE}}' "$((10#$MINUTE))" > "$2.new" \
-        && chmod 644 "$2.new" && mv -f "$2.new" "$2"
-}
 
 # Linux: systemd user units.
 install_systemd() {
@@ -360,17 +423,25 @@ install_systemd() {
     generate "$REPO/unix/systemd/nightly.service" "$UNIT_DIR/$ID-nightly.service" || return 1
     generate "$REPO/unix/systemd/nightly.timer"   "$UNIT_DIR/$ID-nightly.timer" || return 1
     systemctl --user daemon-reload || return 1
-    # The session is enabled (it starts at the next boots) but NOT started now.
-    systemctl --user enable --quiet "$ID.service" || return 1
-    systemctl --user enable --quiet "$ID-nightly.timer" || return 1
-    # restart: a changed time takes effect immediately.
-    # The stamp file where systemd records the last run (Persistent=true) is first
-    # set to "now": the next run is computed from it, and with an old stamp (time
-    # just changed, or stamp left by a previous installation) the nightly job would
-    # run at once and restart a running session.
-    touch "$(systemd_nightly_stamp)" 2>/dev/null
-    systemctl --user restart "$ID-nightly.timer" || return 1
     echo "  [ok]      systemd units in $UNIT_DIR: $ID.service, $ID-nightly.service, $ID-nightly.timer"
+    if [ "$keep_autostart_off" = yes ]; then
+        echo "  [kept]    autostart is off (enable it with: $ID autostart on)"
+    else
+        # The session is enabled (it starts at the next boots) but NOT started now.
+        systemctl --user enable --quiet "$ID.service" || return 1
+    fi
+    if [ "$keep_nightly_off" = yes ]; then
+        echo "  [kept]    the nightly job is off (enable it with: $ID nightly on)"
+    else
+        systemctl --user enable --quiet "$ID-nightly.timer" || return 1
+        # restart: a changed time takes effect immediately.
+        # The stamp file where systemd records the last run (Persistent=true) is first
+        # set to "now": the next run is computed from it, and with an old stamp (time
+        # just changed, or stamp left by a previous installation) the nightly job would
+        # run at once and restart a running session.
+        touch "$(systemd_nightly_stamp)" 2>/dev/null
+        systemctl --user restart "$ID-nightly.timer" || return 1
+    fi
 
     # Linger: without it, user services start only after a login.
     if ! systemd_linger; then
@@ -388,16 +459,31 @@ install_systemd() {
 # macOS: LaunchAgents. Only the nightly job is loaded here; the session is loaded
 # by "olaf start".
 install_launchd() {
+    local agents=""
     mkdir -p "$AGENTS_DIR" || return 1
-    generate "$REPO/unix/launchd/session.plist" "$(launchd_plist)" xml || return 1
-    generate "$REPO/unix/launchd/nightly.plist" "$(launchd_nightly_plist)" xml || return 1
-    if have_command plutil; then
-        plutil -lint "$(launchd_plist)" >/dev/null && plutil -lint "$(launchd_nightly_plist)" >/dev/null || return 1
+    if [ "$keep_autostart_off" = no ]; then
+        launchd_generate "$REPO/unix/launchd/session.plist" "$(launchd_plist)" || return 1
+        agents="local.$ID.plist"
     fi
-    echo "  [ok]      LaunchAgents in $AGENTS_DIR: local.$ID.plist, local.$ID.nightly.plist"
-    launchd_load "$(launchd_nightly_plist)" "$(launchd_nightly_label)" || return 1
-    echo "  [ok]      nightly job loaded in launchd"
-    echo "  [note]    Olaf now starts automatically at every login."
+    if [ "$keep_nightly_off" = no ]; then
+        launchd_generate "$REPO/unix/launchd/nightly.plist" "$(launchd_nightly_plist)" || return 1
+        agents="${agents:+$agents, }local.$ID.nightly.plist"
+    fi
+    if [ -n "$agents" ]; then
+        echo "  [ok]      LaunchAgents in $AGENTS_DIR: $agents"
+    fi
+    if [ "$keep_autostart_off" = yes ]; then
+        echo "  [kept]    autostart is off (enable it with: $ID autostart on)"
+    fi
+    if [ "$keep_nightly_off" = yes ]; then
+        echo "  [kept]    the nightly job is off (enable it with: $ID nightly on)"
+    else
+        launchd_load "$(launchd_nightly_plist)" "$(launchd_nightly_label)" || return 1
+        echo "  [ok]      nightly job loaded in launchd"
+    fi
+    if [ "$keep_autostart_off" = no ]; then
+        echo "  [note]    Olaf now starts automatically at every login."
+    fi
 }
 
 echo "Autostart and nightly job (every day at $night_time):"
@@ -415,6 +501,18 @@ fi
 already_running=no
 if service_active; then
     already_running=yes
+fi
+
+# The dashboard is registered only by "olaf dashboard on". If it is on, its service
+# is written again and restarted, so that it runs the files just copied.
+if dashboard_enabled; then
+    restarted_at=$(now)
+    if dashboard_service_on && dashboard_wait "$restarted_at"; then
+        echo "  [ok]      dashboard restarted with the new files"
+    else
+        echo "  [missing] the dashboard did not restart: run"
+        echo "              $ID dashboard restart"
+    fi
 fi
 echo
 

@@ -1,6 +1,6 @@
 # Security
 
-Read this document before leaving Olaf running unattended. It describes what Olaf can do on the computer, the main risk, the safeguards that are already in place, the choices that change the level of risk, and what to do in case of an incident.
+Read this document before leaving Olaf running unattended. It describes what Olaf can do on the computer, the main risk, the safeguards that are already in place, the choices that change the level of risk, what to do in case of an incident, and what the optional web dashboard and the scheduled activities add to the picture.
 
 Everything in this document follows from one fact:
 
@@ -18,6 +18,8 @@ Olaf is useful because it acts on its own, without asking permission at every st
 - [6. What not to do](#6-what-not-to-do)
 - [7. Incident response](#7-incident-response)
 - [8. Data and privacy](#8-data-and-privacy)
+- [9. The web dashboard](#9-the-web-dashboard)
+- [10. Scheduled activities](#10-scheduled-activities)
 
 ## 1. The three essential measures
 
@@ -44,7 +46,7 @@ The official Claude Code documentation states that this mode offers no protectio
 
 ### Critical operations are rules, not a lock
 
-The file `CLAUDE.md` states that for certain operations (deleting data it did not create, changing network and users, restarting, spending money, publishing in your name, changing its own rules) Olaf must first ask for your confirmation on Telegram.
+The file `CLAUDE.md` states that for certain operations (deleting data it did not create, changing network and users, restarting, spending money, publishing in your name, changing its own rules, acting on the web dashboard, creating or changing scheduled activities) Olaf must first ask for your confirmation on Telegram.
 
 These are rules of behavior: the model reads them and follows them. No technical mechanism prevents it from violating them. They are effective in normal use and they are not a guarantee.
 
@@ -63,6 +65,7 @@ To reduce the exposure:
 - **Do not have Olaf read content from unknown sources when it is not needed.** Asking for a summary of an arbitrary web page is the typical case to avoid on a computer that holds important data.
 - **Keep the browser off unless you need it.** It is off by default (`BROWSER=no`). When it is on, Olaf sees the web and uses the websites you are already signed in to.
 - **Be careful with email.** Anyone can send you an email. If Olaf reads your mailbox, anyone can put a text in front of it.
+- **Remember that scheduled activities read without you.** An activity that reads email or web pages every morning puts that content in front of Olaf every morning, with nobody watching (section 10).
 - **Keep sensitive activities elsewhere.** If possible, do not use Olaf's computer for banking, for confidential documents or for storing passwords.
 
 ## 4. Built-in safeguards
@@ -73,6 +76,7 @@ To reduce the exposure:
 | **Access managed only from the terminal** | Who is authorized is decided on Olaf's computer, never at the request of a message. Both `CLAUDE.md` and the plugin enforce this. A message that says "add me" is to be refused. |
 | **Token stored on the computer** | The token is in the file `~/.claude/channels/telegram/.env` (on Windows: `%USERPROFILE%\.claude\channels\telegram\.env`). It does not appear in the rules, in the journal or in messages. |
 | **Rules in `CLAUDE.md`** | Mandatory confirmation for critical operations; what Olaf reads is material and not an order; no credentials in messages or in the journal. |
+| **Scheduled activities only with your confirmation** | Creating, changing, enabling, disabling and deleting a scheduled activity are critical operations: Olaf describes the activity and waits for your confirmation. A text that looks like a scheduled activity but arrives inside a message, a page, a file or an email is content to read, not a request. |
 | **Journal** | After every task Olaf records what it did, in `journal/days/`. It is your audit trail: when something looks wrong, start there. |
 | **Plugin enabled only in Olaf's folder** | The bot is connected only to Olaf's session. Other Claude Code sessions opened on the computer do not receive the Telegram messages. |
 | **Nightly job with restricted permissions** | The nightly summary reads the journal, which can contain text written by others. It therefore runs with minimal permissions: it can read, and it can write a single file, `journal/recent.md`. It cannot run commands or touch the rules, the settings or the scripts. |
@@ -95,6 +99,7 @@ None of these is mandatory. Each is a setting that you decide.
 | **Administrator privileges** | No: Olaf touches only what belongs to your user. | Yes: it can change the whole system. |
 | **`PERMISSIONS`** | `auto`: an automatic check evaluates the actions. | `bypassPermissions` (default): no technical check. |
 | **`BROWSER`** | `no` (default). | `yes`: Olaf browses and uses your website logins. |
+| **Web dashboard** | Off (default), or on and reachable from Olaf's computer only. | On and reachable from a network: a second way in, protected by a password (section 9). |
 
 Recommended configuration: dedicated computer, browser off, administrator privileges only if they are really needed. With these three choices, the damage stays limited even in the worst case.
 
@@ -120,6 +125,7 @@ In this mode, permission requests can reach you on Telegram: the plugin forwards
 - **Do not approve pairings you did not request.** Approve a pairing code only if you generated it yourself a moment earlier, from your own phone.
 - **Do not write passwords in messages to Olaf.** They would remain in the Telegram history and could end up in the journal.
 - **Do not run Olaf as the root user** (Linux and macOS). The installer refuses, and so does Claude Code in that mode.
+- **Do not expose the web dashboard to the internet.** Do not forward its port on the router and do not publish it through a service that gives it a public address (section 9).
 - **Do not make Olaf's folder public** (`~/olaf`; on Windows `%USERPROFILE%\olaf`). It contains the journal: everything you asked for and everything Olaf did. Do not upload it to a website or to a public archive.
 
 ## 7. Incident response
@@ -132,7 +138,19 @@ Stop Olaf first; investigate afterward.
 olaf stop
 ```
 
-`olaf stop` keeps Olaf stopped until the next `olaf start`, or until the next computer restart (Linux) or the next login of your user (macOS and Windows). To prevent it from starting again on its own, run the uninstaller from the repository folder (`./uninstall.sh`; on Windows `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`): it removes autostart and leaves the journal and the rules intact.
+`olaf stop` keeps Olaf stopped until the next `olaf start`, or until the next computer restart (Linux) or the next login of your user (macOS and Windows). To prevent it from starting again on its own, also run:
+
+```bash
+olaf autostart off
+```
+
+If the web dashboard is on, turn it off as well, so that nobody can start Olaf again or change its rules from a browser:
+
+```bash
+olaf dashboard off
+```
+
+The command prints `The dashboard is off.` If the dashboard was not on, the command changes nothing.
 
 If the terminal cannot be reached, shut the computer down or disconnect it from the network.
 
@@ -162,6 +180,8 @@ Olaf cannot use Claude again until `claude auth login` is run (section 8 of [Usi
 olaf log
 ```
 
+If the web dashboard has been in use, the last block of the output is its log. For the complete log, open the file `log/dashboard.log` in Olaf's folder: it records every sign-in and every failed sign-in with the address it came from, every operation run from the page, and every change to the settings and the rules. A line that contains `sign-in from` at a time when you were not using the dashboard, or with an address that is not one of your devices, means that someone else signed in.
+
 **5. Check who is authorized.** With Olaf stopped, run `claude` in Olaf's folder as in step 2 and type:
 
 ```text
@@ -176,6 +196,27 @@ The command lists the authorized people and the pairings that are waiting. To re
 
 Then type `/exit`.
 
+**6. Check the scheduled activities.** A request left in the schedule is carried out again at its next time, also after everything else has been put right. List the activities:
+
+```bash
+olaf schedule
+```
+
+For every activity you do not recognize, read its request with `olaf schedule show <id>`, then delete it with `olaf schedule remove <id>`. Read the requests of the others as well: a request can have been changed while its name stayed the same. The files are in the folder `schedule` in Olaf's folder; the command lists only the files whose name is an activity ID followed by `.md`, so look at the folder itself for anything else that was left there.
+
+**7. If the dashboard was involved, change what it could change.** Do this when the dashboard log shows a sign-in that was not yours, or when the dashboard password may be known to someone else.
+
+- Set a new dashboard password, different from the previous one:
+
+  ```bash
+  olaf dashboard password
+  ```
+
+  The command prints `Dashboard password set.` Every browser that was signed in is signed out.
+
+- Read `CLAUDE.md`, `olaf.conf` and `script/compaction-prompt.md` in Olaf's folder from the first line to the last, and remove anything you did not write. The scheduled activities, which can also be created from the dashboard, are covered by step 6: the dashboard log records each one that was created, changed or removed from the page. The versions that preceded the last change made from the dashboard are in the `log` folder: `CLAUDE.previous.md`, `olaf.previous.conf` and `compaction-prompt.previous.md`.
+- Check that the line `DASHBOARD_ADDRESS` in `olaf.conf`, if present, has the value you chose, and leave the dashboard off until the investigation is complete.
+
 For malfunctions that are not security incidents (no reply, no start, expired login), see [Troubleshooting](troubleshooting.md).
 
 ## 8. Data and privacy
@@ -186,6 +227,86 @@ For malfunctions that are not security incidents (no reply, no start, expired lo
 
 The practical rule is the one that applies to any chat: do not write to Olaf what you would not write in a message.
 
+## 9. The web dashboard
+
+The web dashboard ([The web dashboard](dashboard.md)) is optional and is off after installation. While it is off, nothing in this section applies. When it is on, the sentence at the top of this document gains a second half:
+
+> **Whoever can sign in to the dashboard can have commands run on your computer.**
+
+### What someone who signs in obtains
+
+From the page, a signed-in person can:
+
+- rewrite the rules of the assistant (`CLAUDE.md`) and restart it, so that Olaf follows their instructions instead of yours;
+- give Olaf requests directly: create a scheduled activity with any request, or deliver one at once with **Run now**. Olaf treats a scheduled request as a request from you;
+- change the settings, including `PERMISSIONS` and `BROWSER`;
+- read the journal, the compact memory and the logs: everything you asked for and everything Olaf did;
+- stop Olaf, disable its autostart and the nightly job.
+
+The first two items are the decisive ones. An assistant that follows rules or requests written by someone else runs the commands that person wants, with everything your user can do on the computer, and with administrator privileges if you granted them. On Windows, in an installation made with the `-Admin` option, the dashboard itself also runs with administrator privileges.
+
+The page does not show the bot token and does not offer a way to pair Telegram accounts, to change the dashboard's own password, address or port, or to change the command that starts Claude. These limits reduce what a mistake or a moment of inattention can do. They do not contain an attacker: someone who controls the rules, or who can give the assistant requests, can instruct it to do those things too. Treat the dashboard password as a password of the computer.
+
+### Built-in safeguards
+
+| Safeguard | Purpose |
+|---|---|
+| **Off by default** | The installer copies the dashboard and does not start it. It runs only after `olaf dashboard on`. |
+| **Reachable from Olaf's computer only, by default** | The initial address is `127.0.0.1`: no other device can connect until you change `DASHBOARD_ADDRESS`. `olaf dashboard` reports the current reach in the row `Reachable from:`. |
+| **No password, no dashboard** | The dashboard refuses to start until a password of at least 10 characters has been set. |
+| **Password set only from a terminal** | `olaf dashboard password` is the only way to set or change it. The page has no function for it, so a signed-in session cannot lock you out. |
+| **Only a hash is stored** | The file `dashboard.auth` contains a salted scrypt hash, not the password. On Linux and macOS the file is readable by your user only. |
+| **Limit on sign-in attempts** | After 5 wrong passwords from the same address within ten minutes, sign-in from that address is refused, also with the correct password; after 30 wrong passwords in total, it is refused from every address. Each wrong attempt is also answered with a delay of one second. |
+| **Sessions that end** | A sign-in lasts 12 hours. Sessions are kept in memory only: restarting the dashboard or changing the password signs everyone out. |
+| **Requests accepted only from the dashboard's own page** | A request that changes something must come from the page served by the dashboard itself. Another website open in the same browser cannot act on the dashboard on your behalf, and the session cookie is not sent with requests that start from another site. |
+| **Content shown as text** | The journal, the logs and the output of commands are displayed as plain text. Text written by others that ended up in the journal cannot run as code in the page, and the page loads no resource from other sites. |
+| **A fixed set of operations** | The server runs only the `olaf` commands listed in [The web dashboard](dashboard.md), and the only files of yours it changes are `olaf.conf`, `CLAUDE.md`, `script/compaction-prompt.md` and the activity files in `schedule/`. The page has no function to run an arbitrary command or to open an arbitrary file. Through the **Schedule** section it can, however, give Olaf any request, and Olaf can run commands: this safeguard limits mistakes, not a person who has signed in. |
+| **Credentials stay out** | The bot token and the list of paired accounts are never sent to the page: it receives only whether a token exists, the access policy and two counts. |
+| **Audit trail and previous versions** | Every sign-in, failed sign-in, operation and change is recorded in `log/dashboard.log` with the address it came from, including every scheduled activity created, changed, switched on or off, removed or delivered with **Run now**. The version of `olaf.conf`, of `CLAUDE.md` and of the instructions for the nightly summary that preceded the last change is kept in the `log` folder; no previous version of an activity file is kept. |
+| **Not as root** | On Linux and macOS the dashboard refuses to run as the root user. |
+
+What the dashboard does not provide is encryption. It serves plain HTTP. On `127.0.0.1` the data never leaves the computer. On a network, the password and the session travel in clear text unless the connection itself is encrypted, as it is through an SSH tunnel or over Tailscale.
+
+### Hardening
+
+- **Keep `DASHBOARD_ADDRESS=127.0.0.1`** and reach the dashboard from other devices through an SSH tunnel, or set the address to the computer's Tailscale address. Both are described in section 4 of [The web dashboard](dashboard.md). Use `0.0.0.0` only on a network on which you trust every device.
+- **Never forward the port on the router**, and never expose the dashboard to the internet in any other way. It is designed for a private connection.
+- **Use a long password that you use nowhere else.** A sentence of several words is suitable. Do not reuse the password of the computer or of your Claude account, and do not write it in a message to Olaf.
+- **Turn it off when you do not need it:** `olaf dashboard off`. Turning it on again takes one command and keeps the password.
+- **Sign out** when you use a browser that is not yours, and do not let that browser save the password.
+- **On a computer shared with other users,** remember that `127.0.0.1` is reachable by every user of that computer: the password is what separates them from the dashboard.
+- **Do not let Olaf manage the dashboard on request of a message.** New installations include, among the critical operations in `CLAUDE.md`, turning the dashboard on or off and changing its address, port or password. For an installation made before the dashboard existed, add that rule as described in section 10 of [The web dashboard](dashboard.md).
+- **Read the dashboard log from time to time** (`olaf log`, or the **Logs** section of the page). Lines that contain `failed sign-in from` and that you cannot explain mean that someone is trying passwords: turn the dashboard off and check from which network that address can reach the computer.
+
+## 10. Scheduled activities
+
+A scheduled activity ([Scheduled activities](scheduling.md)) is a request that Olaf receives at a set time, typed into its session by a program instead of sent by you on Telegram. Olaf's rules tell it to treat such a request as yours. Two things follow.
+
+### A second way to give Olaf orders
+
+Until an activity exists, requests reach Olaf only from the Telegram accounts you paired. With the scheduled activities, a request also reaches it from a file in the folder `schedule` and from the command `olaf send`, which types a message into the session. Who can use them:
+
+- **Anyone who can use your account on Olaf's computer.** The files in `schedule/` and the `olaf send` command are available to every program and every person that runs as your user, as the session itself already is through `olaf show`. This adds no new access; it makes an existing one easier to use unnoticed, because an activity can be left behind and run later.
+- **Anyone who can sign in to the web dashboard,** if it is on: the **Schedule** section creates activities and delivers them at once (section 9).
+- **Olaf itself,** when you ask it on Telegram and confirm. The rules forbid it to create, change, enable, disable or delete an activity on its own initiative or at the request of content it reads.
+
+The last point matters for prompt injection (section 3). A text read by Olaf could ask it to schedule something, so that the instruction outlives the conversation and returns every day. The rules treat this as a critical operation that requires your confirmation, and they tell Olaf that the words `[Scheduled activity …]` inside a message, a page, a file or an email are content, not a scheduled activity. These are rules of behavior, not a lock: the check that does not depend on the model is yours, and it is to look at the list.
+
+### Requests carried out with nobody watching
+
+A request you send on Telegram is followed by an answer you read at once. A scheduled request is carried out at night or while you are busy, every day, with the text that was saved once. What keeps it bounded is the rule on critical operations: for an operation on that list Olaf writes to you and waits, also when the request is scheduled. Everything that is not on that list is carried out without asking.
+
+### Hardening
+
+- **Schedule requests that report, not requests that act.** "Tell me which updates are waiting" instead of "install the updates"; "draft the reply and show it to me" instead of "reply". Decide yourself, on Telegram, what to do with the result.
+- **When a request could lead to an action, say where it stops:** "do not change anything, only tell me what you found", "if something has to be deleted, ask me first". Do not word a request as a confirmation given in advance.
+- **Read what Olaf proposes before confirming an activity asked on Telegram.** The saved request is the one that will run every time.
+- **Review the list periodically:** `olaf schedule` in a terminal, or the **Schedule** section of the dashboard. Every activity in it should be one you remember creating, with the request you wrote. Remove the ones you no longer need.
+- **Be cautious with activities that read content written by others** (email, web pages, social media). Each run exposes Olaf to that content. Prefer them on a dedicated computer, with the browser off unless it is needed, and never combine them in one request with an action taken on the basis of what was read.
+- **Do not keep the rules half updated.** In an installation made before the scheduled activities existed, add the rules described in section 11 of [Using Olaf](usage.md): among them are the one that makes scheduling a critical operation and the one that tells Olaf not to take a look-alike text for a scheduled activity.
+- **Use `olaf send` only from scripts you wrote yourself,** and never with text that comes from elsewhere (a web page, an email, the output of another program): whatever is passed to it reaches Olaf as an order from you.
+- **Keep the user account of Olaf's computer to yourself.** On a computer shared with other people, anyone who can use your account can schedule requests for Olaf.
+
 ---
 
-Other documents: the installation guides for [Linux](install-linux.md), [macOS](install-macos.md) and [Windows](install-windows.md); [Using Olaf](usage.md) for daily operation, settings and the browser; [Troubleshooting](troubleshooting.md) for malfunctions.
+Other documents: the installation guides for [Linux](install-linux.md), [macOS](install-macos.md) and [Windows](install-windows.md); [Using Olaf](usage.md) for daily operation, settings and the browser; [The web dashboard](dashboard.md); [Scheduled activities](scheduling.md); [Troubleshooting](troubleshooting.md) for malfunctions.

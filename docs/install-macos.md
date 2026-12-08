@@ -652,11 +652,15 @@ Required programs:
   [ok]      tmux    /opt/homebrew/bin/tmux
 
 Working folder: /Users/<user>/olaf
-  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh)
+  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh)
+  [copied]  script/scheduler/ (cli.js schedule.js scheduler.js)
+  [copied]  script/dashboard/ (server.js public/)
+  [copied]  script/templates/ (session.plist nightly.plist dashboard.plist)
   [created] script/compaction-prompt.md
   [created] olaf.conf
   [created] CLAUDE.md
   [created] journal/recent.md
+  [created] schedule/
 
 Autostart and nightly job (every day at 03:45):
   [ok]      LaunchAgents in /Users/<user>/Library/LaunchAgents: local.olaf.plist, local.olaf.nightly.plist
@@ -724,14 +728,23 @@ olaf help
 ```text
 Usage: olaf COMMAND
 
-  status     show whether Olaf is running, and its configuration state
-  start      start Olaf and enable autostart
-  stop       stop Olaf until "olaf start" or the next login
-  restart    stop and start Olaf (required after editing olaf.conf)
-  show       attach to Olaf's session
-  compact    run the nightly job now (compact memory and restart)
-  log        show the last lines of the logs
-  help       show this list
+  status              show whether Olaf is running, and its configuration state
+  start               start Olaf and enable autostart
+  stop                stop Olaf until "olaf start" or the next login
+  restart             stop and start Olaf (required after editing olaf.conf)
+  show                attach to Olaf's session
+  compact             run the nightly job now (compact memory and restart)
+  log                 show the last lines of the logs
+  autostart on|off    enable or disable the start of Olaf at login
+  nightly on|off      enable or disable the scheduled nightly job
+                      ("on" also applies a new NIGHT_TIME)
+  schedule            list the scheduled activities ("olaf schedule help" for the other commands)
+  send TEXT           type a message into Olaf's session
+  dashboard           show the state of the web dashboard
+  dashboard on|off    start and enable the web dashboard, or stop and disable it
+  dashboard restart   restart the web dashboard
+  dashboard password  set the password of the web dashboard
+  help                show this list
 
 Working folder: /Users/<user>/olaf
 ```
@@ -876,6 +889,7 @@ Olaf "olaf" - folder /Users/<user>/olaf
                           Sign-in ends: between 2027-04-10 and 2027-04-13
   Telegram token:         configured
   Telegram plugin:        enabled in this folder
+  Dashboard:              off
 ```
 
 At this point the service is `stopped` and the session is `absent`, because Olaf has not been started yet. The two lines to check are the last ones: the token must be `configured` and the plugin `enabled in this folder`.
@@ -887,7 +901,7 @@ If the service is reported as `running` instead, Olaf started by itself at a log
 - *`Telegram plugin:` reports `not enabled`.* Step 7.3 was run from another folder. Repeat steps 7.2 and 7.3.
 - *`Telegram token:` reports `missing`.* Repeat step 7.2 and then steps 7.4 to 7.6, making sure that the whole token is pasted.
 - *`Claude login:` reports `not detected`.* The sign-in is missing or has expired: repeat step 4.3, or run `claude auth login`.
-- *`Autostart:` reports `disabled (run install.sh again)`, or `Next nightly job:` reports `not scheduled (run install.sh again)`.* The installer did not register the services: repeat steps 6.3 and 6.4, then return to this step.
+- *`Autostart:` reports `disabled (enable with: olaf autostart on)`, or `Next nightly job:` reports `disabled (enable with: olaf nightly on)`.* The service named in the line is not registered. Run the command shown in parentheses, `olaf autostart on` or `olaf nightly on`. If it ends with an error, repeat steps 6.3 and 6.4. Then return to this step.
 
 ### 7.8 Replace the token later
 
@@ -1107,6 +1121,7 @@ Olaf "olaf" - folder /Users/<user>/olaf
                           Sign-in ends: between 2027-04-10 and 2027-04-13
   Telegram token:         configured
   Telegram plugin:        enabled in this folder
+  Dashboard:              off
 ```
 
 | Line | Meaning |
@@ -1202,7 +1217,7 @@ If the report is short and contains `No new journal entries: compaction skipped.
 
 - *The answer is `Error: could not launch the nightly job.` instead of `Nightly job launched`.* Retry after a few seconds. If the error persists, read the output of `olaf log`, then see [troubleshooting.md](troubleshooting.md).
 - *The report contains a line with `ERROR`.* Read it: it states what went wrong (for example Claude Code not found, or the sign-in expired). The previous memory is not lost: after an error it is put back in place. See [troubleshooting.md](troubleshooting.md).
-- *After a few minutes the second block still contains only `(empty)`.* The nightly job did not start. Check the `Next nightly job` line of `olaf status`: if it reports `not scheduled`, repeat steps 6.3 and 6.4. Otherwise see [troubleshooting.md](troubleshooting.md).
+- *After a few minutes the second block still contains only `(empty)`.* The nightly job did not start. Check the `Next nightly job` line of `olaf status`: if it reports `disabled (enable with: olaf nightly on)` or begins with `not scheduled`, run `olaf nightly on`. Otherwise see [troubleshooting.md](troubleshooting.md).
 
 Then read the memory:
 
@@ -1255,7 +1270,7 @@ olaf status
 
 - *Automatic login was chosen, but the Mac stopped at the login window.* Automatic login is not enabled: go back to step 2.3 (it is not available while FileVault is on). Olaf starts in any case after you log in.
 - *The `Service` line reports `stopped`.* Check in **System Settings > General > Login Items & Extensions** that the item of Olaf (it may be named **bash**) has not been turned off. Then run `olaf start` and repeat the check from step 10.1.
-- *The `Autostart` line reports `disabled (run install.sh again)`.* Repeat steps 6.3 and 6.4, run `olaf start` and repeat the check from step 10.1.
+- *The `Autostart` line reports `disabled (enable with: olaf autostart on)`.* Run `olaf start`, which also enables autostart, and repeat the check from step 10.1.
 - *The service is `running` and autostart is `enabled`, but there is no answer on Telegram.* Run `olaf log`: if the last lines contain `Claude exited` several times, Claude Code cannot stay running (the most frequent cause is the sign-in: check the `Claude login` line of `olaf status`). See [troubleshooting.md](troubleshooting.md).
 - *The `Service` line reports `loaded but not running`.* Run `olaf restart`, then `olaf log` to read the last messages, and see [troubleshooting.md](troubleshooting.md).
 
@@ -1365,6 +1380,8 @@ Olaf is installed, answers on Telegram, keeps the journal and starts again by it
 - **[usage.md](usage.md)**: daily use. What to ask, the `olaf` commands, what to do when the sign-in is about to expire, how to change the rules (`~/olaf/CLAUDE.md`) and the settings (`~/olaf/olaf.conf`, for example the model or the time of the nightly job), backup, moving to another computer and uninstalling.
 - **[security.md](security.md)**: what Olaf can do, the risks and how to reduce them. Read it before entrusting Olaf with anything important.
 - **[troubleshooting.md](troubleshooting.md)**: what to do when Olaf does not answer or something does not start.
+- **[scheduling.md](scheduling.md)**: scheduled activities. How to have Olaf carry out a request at a set time, once or regularly, for example a report every morning.
+- **[dashboard.md](dashboard.md)**: the optional web dashboard, a password-protected page from which Olaf can be started, stopped and configured in a browser. It is off after installation; the document explains how to turn it on and how to open it from other devices.
 
 ### 12.2 Command reference
 
@@ -1379,6 +1396,11 @@ All commands are entered **in Terminal** on the Mac, without `sudo`. They are th
 | `olaf show` | Attaches to Olaf's session (to leave it: Ctrl+b, release, then d). |
 | `olaf compact` | Launches the nightly job now (compact memory and restart). Follow it with `olaf log`. |
 | `olaf log` | Shows the last lines of the logs. |
+| `olaf autostart on`, `olaf autostart off` | Enables or disables the start of Olaf at login. |
+| `olaf nightly on`, `olaf nightly off` | Enables or disables the scheduled nightly job. `on` also applies a new time. |
+| `olaf schedule` | Lists the scheduled activities. With `show`, `add`, `on`, `off`, `run` or `remove`, manages them: see [scheduling.md](scheduling.md). |
+| `olaf send <text>` | Types one message into Olaf's session. Used by the scheduler to deliver the scheduled activities. |
+| `olaf dashboard` | Shows the state of the web dashboard. With `on`, `off`, `restart` or `password`, manages it: see [dashboard.md](dashboard.md). |
 | `olaf help` | Shows the list of commands. |
 
 ### 12.3 Behavior specific to macOS
@@ -1406,6 +1428,8 @@ git pull
 ```
 
 **Expected result:** the same report as in step 6.4, with two differences. Your rules, your settings and the journal are marked with `[kept]`: the update replaces only the scripts and does not modify them. Near the end the report contains `Update complete.` If Olaf was running, the lines that follow name the two commands below.
+
+Because the update never modifies your rules, the report can contain a line that begins with `[note]` and says that `CLAUDE.md` has no rules for a function added by the new version, for example `CLAUDE.md has no rules for scheduled activities: see the usage guide to add them.` The text to add, and where, is in section 11 of [usage.md](usage.md), under "Rules for scheduled activities".
 
 ```bash
 olaf stop

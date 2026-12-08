@@ -1,6 +1,14 @@
 # olaf.ps1 - the "olaf" command for Windows.
 #
 #   olaf status | start | stop | restart | show | compact | log | help
+#   olaf autostart on|off
+#   olaf nightly on|off
+#   olaf schedule [list|show|add|on|off|run|remove|help]
+#   olaf send TEXT... | olaf send -
+#   olaf dashboard [status|on|off|restart|password]
+#
+# One more command, "console-input", is not for people: it is the helper process that
+# "olaf send" starts to type into the session window (see Common.ps1).
 #
 # Normally invoked through the <ID>.cmd file that the installer puts in
 # %USERPROFILE%\.local\bin (for example: olaf status).
@@ -13,6 +21,19 @@ Set-StrictMode -Version 1
 $ErrorActionPreference = 'Continue'
 
 . (Join-Path $PSScriptRoot 'Common.ps1')
+
+# A program that reads the output of this command (the web dashboard, the scheduler)
+# sets OLAF_OUTPUT_UTF8=1: everything is then written as UTF-8 without a byte order
+# mark instead of the code page of the console. Without the variable nothing changes.
+# The variable is removed at once: the processes started from here do not inherit it.
+if ($env:OLAF_OUTPUT_UTF8 -eq '1') {
+    try {
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    } catch {
+        $null = $_
+    }
+    Remove-Item -LiteralPath 'Env:OLAF_OUTPUT_UTF8' -ErrorAction SilentlyContinue
+}
 
 $dir = Split-Path -Parent $PSScriptRoot
 $logDir = Join-Path $dir 'log'
@@ -33,6 +54,9 @@ $conf = Read-OlafConf $dir
 $id = $conf['ID']
 $loopPidFile = Get-OlafPidFile $dir 'start'
 $claudePidFile = Get-OlafPidFile $dir 'claude'
+$nightlyTask = "$id-nightly"
+$dashboardTask = "$id-dashboard"
+$dashboard = Get-OlafDashboardSettings $conf
 Add-OlafProcessPath
 
 $AdminMessage = '  Olaf runs as administrator: open PowerShell as administrator (right-click the Start button, then "Terminal (Admin)" or "Windows PowerShell (Admin)") and run the command again.'
@@ -45,14 +69,23 @@ function Write-Row {
 function Show-Help {
     Write-Host "Usage: $id COMMAND"
     Write-Host ''
-    Write-Host '  status     show whether Olaf is running, and its configuration state'
-    Write-Host '  start      start Olaf'
-    Write-Host "  stop       stop Olaf until `"$id start`" or the next login"
-    Write-Host '  restart    stop and start Olaf (required after editing olaf.conf)'
-    Write-Host "  show       bring Olaf's window to the foreground"
-    Write-Host '  compact    run the nightly job now (compact memory and restart)'
-    Write-Host '  log        show the last lines of the logs'
-    Write-Host '  help       show this list'
+    Write-Host '  status              show whether Olaf is running, and its configuration state'
+    Write-Host '  start               start Olaf and enable autostart'
+    Write-Host "  stop                stop Olaf until `"$id start`" or the next login"
+    Write-Host '  restart             stop and start Olaf (required after editing olaf.conf)'
+    Write-Host "  show                bring Olaf's window to the foreground"
+    Write-Host '  compact             run the nightly job now (compact memory and restart)'
+    Write-Host '  log                 show the last lines of the logs'
+    Write-Host '  autostart on|off    enable or disable the start of Olaf at login'
+    Write-Host '  nightly on|off      enable or disable the scheduled nightly job'
+    Write-Host '                      ("on" also applies a new NIGHT_TIME)'
+    Write-Host "  schedule            list the scheduled activities (`"$id schedule help`" for the other commands)"
+    Write-Host "  send TEXT           type a message into Olaf's session"
+    Write-Host '  dashboard           show the state of the web dashboard'
+    Write-Host '  dashboard on|off    start and enable the web dashboard, or stop and disable it'
+    Write-Host '  dashboard restart   restart the web dashboard'
+    Write-Host '  dashboard password  set the password of the web dashboard'
+    Write-Host '  help                show this list'
     Write-Host ''
     Write-Host "Working folder: $dir"
 }
@@ -89,19 +122,19 @@ function Show-Status {
     }
 
     $task = Get-OlafTask $id
-    if ($null -ne $task) {
+    if ($null -ne $task -and $task.Enabled) {
         $text = "enabled (scheduled task `"$id`""
         if ($task.Elevated) { $text += ', as administrator' }
         Write-Row 'Autostart:' ($text + ')')
     } elseif (Test-OlafStartupShortcut $id) {
         Write-Row 'Autostart:' 'enabled (shortcut in the Startup folder)'
     } else {
-        Write-Row 'Autostart:' 'disabled (run install.ps1 again)'
+        Write-Row 'Autostart:' "disabled (enable with: $id autostart on)"
     }
 
-    $nightly = Get-OlafTask "$id-nightly"
+    $nightly = Get-OlafTask $nightlyTask
     if ($null -eq $nightly) {
-        Write-Row 'Next nightly job:' 'not scheduled (run install.ps1 again)'
+        Write-Row 'Next nightly job:' "disabled (enable with: $id nightly on)"
     } else {
         $last = 'never run'
         if ($null -ne $nightly.LastRun) {
@@ -114,8 +147,12 @@ function Show-Status {
             }
         }
         Write-Row 'Last nightly job:' $last
-        $next = 'not scheduled (task disabled)'
-        if ($null -ne $nightly.NextRun) { $next = Format-OlafDate $nightly.NextRun }
+        $next = 'not scheduled'
+        if (-not $nightly.Enabled) {
+            $next = "disabled (enable with: $id nightly on)"
+        } elseif ($null -ne $nightly.NextRun) {
+            $next = Format-OlafDate $nightly.NextRun
+        }
         Write-Row 'Next nightly job:' $next
     }
 
@@ -140,10 +177,121 @@ function Show-Status {
     } else {
         Write-Row 'Telegram plugin:' "not enabled (cd `"$dir`"; claude plugin install $script:OlafPlugin --scope project)"
     }
+
+    switch (Get-OlafDashboardState $dir $id) {
+        'running' { Write-Row 'Dashboard:' "on - $(Get-OlafDashboardUrl $dashboard.Address $dashboard.Port)" }
+        'stopped' { Write-Row 'Dashboard:' 'on, but not running (see log\dashboard.log)' }
+        default { Write-Row 'Dashboard:' 'off' }
+    }
+}
+
+# The same information for programs (the web dashboard): one key=value line each,
+# nothing else. Claude is run (for the login state) only with -Login.
+function Show-MachineStatus {
+    param([switch]$Login)
+    $loop = Get-OlafProcessFromPid $loopPidFile
+    $claude = Get-OlafProcessFromPid $claudePidFile
+    $service = 'stopped'
+    $session = 'absent'
+    if ($loop.State -ne 'absent') {
+        $service = 'running'
+        $session = 'present'
+    }
+    $started = ''
+    if ($claude.State -eq 'active') {
+        $started = [string](ConvertTo-OlafEpoch $claude.Started)
+    } elseif ($claude.State -eq 'inaccessible') {
+        # Claude runs as administrator: the start time comes from the pid file.
+        $when = Get-OlafPidStart $claudePidFile
+        if ($null -ne $when) { $started = [string](ConvertTo-OlafEpoch $when) }
+    }
+
+    $nightly = Get-OlafTask $nightlyTask
+    $nightlyState = 'off'
+    $next = ''
+    if ($null -ne $nightly -and $nightly.Enabled) {
+        $nightlyState = 'on'
+        if ($null -ne $nightly.NextRun) { $next = Format-OlafDate $nightly.NextRun }
+    }
+    $lastRun = Get-OlafNightlyLogInfo (Join-Path $logDir 'nightly.log')
+
+    $token = 'missing'
+    if (Test-OlafTelegramToken) { $token = 'configured' }
+    $plugin = 'missing'
+    if (Test-OlafPluginEnabled $dir) { $plugin = 'enabled' }
+    $dashboardState = 'on'
+    if ($null -eq (Get-OlafTask $dashboardTask)) { $dashboardState = 'off' }
+
+    $lines = @('version=1')
+    $lines += "id=$id"
+    $lines += "dir=$dir"
+    $lines += 'platform=windows'
+    $lines += "service=$service"
+    $lines += "session=$session"
+    $lines += "claude_started=$started"
+    $lines += "autostart=$(Get-AutostartState)"
+    $lines += "nightly=$nightlyState"
+    $lines += "nightly_last=$($lastRun.Last)"
+    $lines += "nightly_errors=$($lastRun.Errors)"
+    $lines += "nightly_next=$next"
+    $lines += "telegram_token=$token"
+    $lines += "telegram_plugin=$plugin"
+    $lines += "dashboard=$dashboardState"
+    if ($Login) {
+        $method = ''
+        $ends = ''
+        $executable = Find-OlafExecutable $conf['CLAUDE_COMMAND']
+        if ($null -ne $executable) {
+            foreach ($r in (Get-OlafClaudeLogin -Executable $executable -LogDir $logDir)) {
+                if ($r -match '^Login method:\s*(.*)$') { $method = $Matches[1].Trim() }
+                if ($r -match '^Sign-in ends:\s*(.*)$') { $ends = $Matches[1].Trim() }
+            }
+        }
+        $lines += "claude_login=$method"
+        $lines += "claude_login_ends=$ends"
+    }
+    Write-OlafUtf8Lines $lines
+}
+
+# 'on' if Olaf starts at login: enabled scheduled task, or shortcut in the Startup folder.
+function Get-AutostartState {
+    $task = Get-OlafTask $id
+    if ($null -ne $task -and $task.Enabled) { return 'on' }
+    if (Test-OlafStartupShortcut $id) { return 'on' }
+    return 'off'
+}
+
+# Enables autostart: enables the scheduled task; if there is none, registers it (or, if
+# that fails, creates the shortcut in the Startup folder, as the installer does).
+# Returns $null on success, otherwise the error message.
+function Enable-Autostart {
+    $task = Get-OlafTask $id
+    if ($null -ne $task) {
+        if ($task.Enabled) { return $null }
+        $taskError = Set-OlafTaskEnabled $id $true
+        if ($null -eq $taskError) { return $null }
+        return "cannot enable the scheduled task `"$id`": $taskError"
+    }
+    if (Test-OlafStartupShortcut $id) { return $null }
+    $taskError = Register-OlafSessionTask -Id $id -Dir $dir
+    if ($null -eq $taskError) { return $null }
+    $shortcutError = New-OlafStartupShortcut -Id $id -Dir $dir
+    if ($null -eq $shortcutError) { return $null }
+    return "cannot register the scheduled task `"$id`" ($taskError) nor create the shortcut in the Startup folder ($shortcutError)"
+}
+
+# True if the installation runs as administrator and this window does not: the
+# scheduled tasks cannot be changed from here.
+function Test-NeedsAdmin {
+    $task = Get-OlafTask $id
+    return ($null -ne $task -and $task.Elevated -and -not (Test-OlafAdmin))
 }
 
 # Starts the loop. Returns the exit code of the command.
+# "olaf start" also enables autostart, as on Linux and macOS; with -KeepAutostart
+# ("olaf restart") autostart is left as it is.
 function Invoke-Start {
+    param([switch]$KeepAutostart)
     # Missing programs are errors; missing Telegram setup is only a warning.
     $executable = Find-OlafExecutable $conf['CLAUDE_COMMAND']
     if ($null -eq $executable) {
@@ -166,16 +314,28 @@ function Invoke-Start {
     }
 
     $loop = Get-OlafProcessFromPid $loopPidFile
-    if ($loop.State -eq 'active') {
-        Write-Host "Olaf is already running. To restart it: $id restart"
-        return 0
-    }
-    if ($loop.State -eq 'inaccessible') {
-        Write-Host "Olaf is already running (as administrator). To restart it: $id restart"
+    if ($loop.State -ne 'absent') {
+        # Make sure autostart is enabled anyway.
+        if (-not $KeepAutostart) { $null = Enable-Autostart }
+        if ($loop.State -eq 'active') {
+            Write-Host "Olaf is already running. To restart it: $id restart"
+        } else {
+            Write-Host "Olaf is already running (as administrator). To restart it: $id restart"
+        }
         return 0
     }
 
     $task = Get-OlafTask $id
+    # A disabled task (autostart off) cannot be started: it is enabled first, and
+    # disabled again at the end when autostart must stay as it was.
+    $disableAgain = $false
+    if ($null -ne $task -and -not $task.Enabled) {
+        if ($null -eq (Set-OlafTaskEnabled $id $true)) { $disableAgain = [bool]$KeepAutostart }
+    } elseif ($null -eq $task -and -not $KeepAutostart) {
+        $autostartError = Enable-Autostart
+        if ($null -ne $autostartError) { Write-Host "Warning: $autostartError." }
+        $task = Get-OlafTask $id
+    }
     $started = $false
     if ($null -ne $task) {
         # With "IgnoreNew", a task still reported as running (but without a loop) would
@@ -195,6 +355,7 @@ function Invoke-Start {
             Write-Host "Warning: cannot start the scheduled task `"$id`" ($startError): starting Olaf directly."
         }
     }
+    if ($disableAgain) { $null = Set-OlafTaskEnabled $id $false }
     if (-not $started) {
         try {
             Start-OlafLoopDirect $dir
@@ -231,7 +392,11 @@ function Invoke-Stop {
     }
     Write-OlafLog (Join-Path $logDir 'service.log') 'service: stop command received, stopping the loop.'
     if (Stop-OlafService $dir $id) {
-        Write-Host "Olaf is stopped. It starts again with `"$id start`" or at the next login."
+        if ((Get-AutostartState) -eq 'off') {
+            Write-Host "Olaf is stopped. It starts again with `"$id start`" (autostart is off)."
+        } else {
+            Write-Host "Olaf is stopped. It starts again with `"$id start`" or at the next login."
+        }
         return 0
     }
     Write-Host 'Error: Olaf was not stopped.'
@@ -287,7 +452,15 @@ function Invoke-Show {
 }
 
 function Invoke-Log {
-    foreach ($name in @('service.log', 'nightly.log')) {
+    $names = @('service.log', 'nightly.log')
+    # The schedule and dashboard logs are shown only once they have content.
+    foreach ($name in @('schedule.log', 'dashboard.log')) {
+        $file = Join-Path $logDir $name
+        if ((Test-Path -LiteralPath $file -PathType Leaf) -and (Get-Item -LiteralPath $file).Length -gt 0) {
+            $names += $name
+        }
+    }
+    foreach ($name in $names) {
         $file = Join-Path $logDir $name
         Write-Host "=== log\$name (last 40 lines) ==="
         $lines = @(Get-OlafLastLines $file 40)
@@ -298,10 +471,344 @@ function Invoke-Log {
     return 0
 }
 
+# The error for an on/off command given without "on" or "off".
+function Write-OnOffError {
+    param([string]$Command)
+    Write-Host "Error: use: $id $Command on  or  $id $Command off"
+}
+
+function Invoke-Autostart {
+    param([string]$Action)
+    if ($Action -eq 'on') {
+        $autostartError = Enable-Autostart
+        if ($null -ne $autostartError) {
+            Write-Host "Error: $autostartError"
+            if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+            return 1
+        }
+        Write-Host 'Autostart enabled: Olaf starts at the next login.'
+        return 0
+    }
+    if ($Action -eq 'off') {
+        $task = Get-OlafTask $id
+        if ($null -ne $task -and $task.Enabled) {
+            $taskError = Set-OlafTaskEnabled $id $false
+            if ($null -ne $taskError) {
+                Write-Host "Error: cannot disable the scheduled task `"$id`": $taskError"
+                if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+                return 1
+            }
+        }
+        try {
+            $null = Remove-OlafStartupShortcut $id
+        } catch {
+            Write-Host "Error: cannot remove the shortcut in the Startup folder: $($_.Exception.Message)"
+            return 1
+        }
+        Write-Host 'Autostart disabled: Olaf will not start at the next login.'
+        return 0
+    }
+    Write-OnOffError 'autostart'
+    return 1
+}
+
+function Invoke-Nightly {
+    param([string]$Action)
+    $existing = Get-OlafTask $nightlyTask
+    if ($Action -eq 'on') {
+        $time = $conf['NIGHT_TIME']
+        if (-not (Test-OlafTime $time)) {
+            Write-Host "Warning: NIGHT_TIME=$time in olaf.conf is not a valid HH:MM time: using $($script:OlafDefaults['NIGHT_TIME'])."
+            $time = $script:OlafDefaults['NIGHT_TIME']
+        }
+        # Same privileges as before; a new task takes those of the session task.
+        $level = $existing
+        if ($null -eq $level) { $level = Get-OlafTask $id }
+        $elevated = ($null -ne $level -and $level.Elevated)
+        # Registering again applies the current time.
+        $taskError = Register-OlafNightlyTask -Id $id -Dir $dir -Time $time -Elevated:$elevated
+        if ($null -eq $taskError) { $taskError = Set-OlafTaskEnabled $nightlyTask $true }
+        if ($null -ne $taskError) {
+            Write-Host "Error: cannot register the scheduled task `"$nightlyTask`": $taskError"
+            if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+            return 1
+        }
+        Write-Host "Nightly job enabled: every day at $time."
+        return 0
+    }
+    if ($Action -eq 'off') {
+        if ($null -ne $existing -and $existing.Enabled) {
+            $taskError = Set-OlafTaskEnabled $nightlyTask $false
+            if ($null -ne $taskError) {
+                Write-Host "Error: cannot disable the scheduled task `"$nightlyTask`": $taskError"
+                if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+                return 1
+            }
+        }
+        Write-Host "Nightly job disabled. Run it by hand with: $id compact"
+        return 0
+    }
+    Write-OnOffError 'nightly'
+    return 1
+}
+
+# ----- Web dashboard ----------------------------------------------------------------
+
+function Show-DashboardStatus {
+    foreach ($p in @(Get-OlafDashboardProblems $conf)) { Write-Host "Warning: $p" }
+    Write-Host "Dashboard `"$id`" - folder $dir"
+    switch (Get-OlafDashboardState $dir $id) {
+        'running' { Write-Row 'State:' 'on, running' }
+        'stopped' { Write-Row 'State:' 'on, but not running (see log\dashboard.log)' }
+        default { Write-Row 'State:' 'off' }
+    }
+    Write-Row 'Address:' (Get-OlafDashboardUrl $dashboard.Address $dashboard.Port)
+    Write-Row 'Reachable from:' (Get-OlafDashboardReach $dashboard.Address)
+    if (Test-OlafDashboardPassword $dir) {
+        Write-Row 'Password:' 'set'
+    } else {
+        Write-Row 'Password:' "not set (run: $id dashboard password)"
+    }
+    return 0
+}
+
+function Write-DashboardRunning {
+    Write-Host "The dashboard is running: $(Get-OlafDashboardUrl $dashboard.Address $dashboard.Port)"
+    $local = Get-OlafDashboardLocalUrl $dashboard.Address $dashboard.Port
+    if ($null -ne $local) { Write-Host "  This computer:  $local" }
+}
+
+# What the dashboard needs before it can start. Prints what is missing; returns $true
+# if everything is there.
+function Test-DashboardReady {
+    foreach ($p in @(Get-OlafDashboardProblems $conf)) { Write-Host "Warning: $p" }
+    if ($null -eq (Find-OlafExecutable 'bun')) {
+        Write-Host 'Error: Bun not found (required by the dashboard). Install it (see the installation guide) and retry.'
+        return $false
+    }
+    if (-not (Test-Path -LiteralPath (Get-OlafDashboardServer $dir) -PathType Leaf)) {
+        Write-Host "Error: $(Get-OlafDashboardServer $dir) not found: run install.ps1 again."
+        return $false
+    }
+    if (-not (Test-OlafDashboardPassword $dir)) {
+        Write-Host "Error: no dashboard password is set. Run: $id dashboard password"
+        return $false
+    }
+    return $true
+}
+
+# Registers the task (same privileges as the session task), starts the dashboard and
+# waits until it is serving. Returns the exit code of the command.
+function Start-Dashboard {
+    $session = Get-OlafTask $id
+    $elevated = ($null -ne $session -and $session.Elevated)
+    $taskError = Register-OlafDashboardTask -Id $id -Dir $dir -Elevated:$elevated
+    if ($null -ne $taskError) {
+        Write-Host "Error: cannot register the scheduled task `"$dashboardTask`": $taskError"
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        return 1
+    }
+    $linesBefore = Get-OlafLineCount (Get-OlafDashboardLog $dir)
+    $startError = Start-OlafDashboard -Dir $dir -Id $id -NoFallback:(Test-NeedsAdmin)
+    if ($null -ne $startError) {
+        Write-Host "Error: $startError"
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        return 1
+    }
+    if (Wait-OlafDashboard -Dir $dir -SkipLines $linesBefore) {
+        Write-DashboardRunning
+        return 0
+    }
+    Write-Host 'Error: the dashboard did not start. Last lines of log\dashboard.log:'
+    foreach ($r in (Get-OlafLastLines (Get-OlafDashboardLog $dir) 10)) { Write-Host $r }
+    return 1
+}
+
+function Invoke-DashboardOn {
+    if (-not (Test-DashboardReady)) { return 1 }
+    if ((Get-OlafDashboardState $dir $id) -eq 'running') {
+        Write-DashboardRunning
+        return 0
+    }
+    Write-Host 'Starting the dashboard...'
+    return (Start-Dashboard)
+}
+
+function Invoke-DashboardOff {
+    if (-not (Stop-OlafDashboard $dir $id)) {
+        Write-Host 'Error: the dashboard was not stopped.'
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        return 1
+    }
+    try {
+        $null = Unregister-OlafTask $dashboardTask
+    } catch {
+        Write-Host "Error: cannot remove the scheduled task `"$dashboardTask`": $($_.Exception.Message)"
+        if (Test-NeedsAdmin) { Write-Host $AdminMessage }
+        return 1
+    }
+    Write-Host 'The dashboard is off.'
+    return 0
+}
+
+function Invoke-DashboardRestart {
+    if ((Get-OlafDashboardState $dir $id) -eq 'off') {
+        Write-Host "Error: the dashboard is off. Turn it on with: $id dashboard on"
+        return 1
+    }
+    if (-not (Test-DashboardReady)) { return 1 }
+    Write-Host 'Restarting the dashboard...'
+    return (Start-Dashboard)
+}
+
+# Plain text of a password read with Read-Host -AsSecureString.
+function ConvertFrom-SecurePassword {
+    param([System.Security.SecureString]$Secure)
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+    try {
+        return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+    } finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+    }
+}
+
+function Invoke-DashboardPassword {
+    $bun = Find-OlafExecutable 'bun'
+    if ($null -eq $bun) {
+        Write-Host 'Error: Bun not found (required by the dashboard). Install it (see the installation guide) and retry.'
+        return 1
+    }
+    if (-not (Test-Path -LiteralPath (Get-OlafDashboardServer $dir) -PathType Leaf)) {
+        Write-Host "Error: $(Get-OlafDashboardServer $dir) not found: run install.ps1 again."
+        return 1
+    }
+    $redirected = $false
+    try { $redirected = [Console]::IsInputRedirected } catch { $redirected = $false }
+    if ($redirected) {
+        # Not typed at the keyboard (for example from a script): one line, no confirmation.
+        $password = [Console]::In.ReadLine()
+    } else {
+        $first = Read-Host -Prompt 'New dashboard password (at least 10 characters)' -AsSecureString
+        $second = Read-Host -Prompt 'Repeat the password' -AsSecureString
+        $password = ConvertFrom-SecurePassword $first
+        if ($password -cne (ConvertFrom-SecurePassword $second)) {
+            Write-Host 'Error: the two passwords are different. Nothing was changed.'
+            return 1
+        }
+    }
+    if ($null -eq $password) { $password = '' }
+    # The server checks the password and stores only its hash.
+    $result = Invoke-OlafSetPassword -Bun $bun -Dir $dir -Password $password
+    foreach ($r in $result.Lines) { Write-Host $r }
+    if ($result.Code -ne 0) { return 1 }
+    # Open sessions are signed out: the dashboard is restarted if it is on.
+    if ((Get-OlafDashboardState $dir $id) -ne 'off') {
+        Write-Host 'Restarting the dashboard...'
+        return (Start-Dashboard)
+    }
+    return 0
+}
+
+function Invoke-Dashboard {
+    param([string]$Action)
+    switch ($Action) {
+        '' { return (Show-DashboardStatus) }
+        'status' { return (Show-DashboardStatus) }
+        'on' { return (Invoke-DashboardOn) }
+        'off' { return (Invoke-DashboardOff) }
+        'restart' { return (Invoke-DashboardRestart) }
+        'password' { return (Invoke-DashboardPassword) }
+    }
+    Write-Host "Error: use: $id dashboard [status|on|off|restart|password]"
+    return 1
+}
+
+# ----- Scheduled activities and messages for the session ---------------------------
+
+# "olaf schedule ...": the command itself is script\scheduler\cli.js. The arguments
+# are passed on as they are and its exit code is kept.
+function Invoke-Schedule {
+    param([string[]]$Words)
+    $bun = Find-OlafExecutable 'bun'
+    if ($null -eq $bun) {
+        Write-Host 'Error: Bun not found (required by the scheduled activities). Install it (see the installation guide) and retry.'
+        return 1
+    }
+    $cli = Get-OlafScheduleCli $dir
+    if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+        Write-Host "Error: $cli not found: run install.ps1 again."
+        return 1
+    }
+    try {
+        return (Invoke-OlafProgram -File $bun -Arguments (@($cli) + $Words))
+    } catch {
+        Write-Host "Error: cannot run the scheduled activities command: $($_.Exception.Message)"
+        return 1
+    }
+}
+
+# "olaf send TEXT..." / "olaf send -": types one message into the running session and
+# submits it. Exit codes: 0 delivered; 3 the session is not ready (nothing is typed,
+# the caller may retry later); 1 any other error.
+function Invoke-Send {
+    param([string[]]$Words)
+    if ($Words.Count -eq 1 -and $Words[0] -eq '-') {
+        # The text comes on standard input (the form used by the scheduler).
+        $text = Read-OlafStandardInput
+    } else {
+        $text = $Words -join ' '
+    }
+    $problem = Get-OlafMessageProblem -Text $text -Id $id
+    if ($null -ne $problem) {
+        Write-Host "Error: $problem"
+        return 1
+    }
+    if (-not (Test-OlafSessionReady $dir)) {
+        [Console]::Error.WriteLine('Olaf is not ready to receive messages (it is not running, or it has just started).')
+        return 3
+    }
+    if (-not (Enter-OlafSendLock $dir)) {
+        Write-Host 'Error: another message is being typed into the session: retry in a moment.'
+        return 1
+    }
+    try {
+        # The window of the session belongs to the loop: Claude runs inside it.
+        $loop = Get-OlafProcessFromPid $loopPidFile
+        $result = Send-OlafConsoleText -Script (Join-Path $PSScriptRoot 'olaf.ps1') -ProcessId $loop.Pid -Text $text
+    } finally {
+        Exit-OlafSendLock $dir
+    }
+    if ($result -eq 0) {
+        Write-Host "Message delivered to Olaf's session."
+        return 0
+    }
+    Write-Host "Error: $(Get-OlafConsoleInputError $result)"
+    # A session that runs as administrator accepts key input only from an elevated process.
+    if (($result -eq 21 -or $result -eq 22) -and (Test-NeedsAdmin)) { Write-Host $AdminMessage }
+    return 1
+}
+
 $arguments = @($args)
+# Second word of the command ("on", "off", "--machine"...), lowercase; '' if absent.
+$option = ''
+if ($arguments.Count -ge 2) { $option = ([string]$arguments[1]).Trim().ToLowerInvariant() }
+# The words after the command, as they were given.
+$words = @()
+for ($i = 1; $i -lt $arguments.Count; $i++) { $words += [string]$arguments[$i] }
 $code = 0
 switch (Get-OlafCommand $arguments) {
-    'status' { Show-Status }
+    'status' {
+        if ($option -eq '') {
+            Show-Status
+        } elseif ($option -eq '--machine') {
+            Show-MachineStatus
+        } elseif ($option -eq '--machine-login') {
+            Show-MachineStatus -Login
+        } else {
+            Write-Host "Error: unknown option for status: $($arguments[1])"
+            $code = 1
+        }
+    }
     'start' { $code = Invoke-Start }
     'stop' { $code = Invoke-Stop }
     'restart' {
@@ -316,7 +823,7 @@ switch (Get-OlafCommand $arguments) {
         $code = Invoke-Stop
         if ($code -eq 0) {
             Start-Sleep -Seconds 2
-            $code = Invoke-Start
+            $code = Invoke-Start -KeepAutostart
         }
     }
     'show' { $code = Invoke-Show }
@@ -329,6 +836,12 @@ switch (Get-OlafCommand $arguments) {
         }
     }
     'log' { $code = Invoke-Log }
+    'autostart' { $code = Invoke-Autostart $option }
+    'nightly' { $code = Invoke-Nightly $option }
+    'schedule' { $code = Invoke-Schedule $words }
+    'send' { $code = Invoke-Send $words }
+    'console-input' { Invoke-OlafConsoleInput $option }
+    'dashboard' { $code = Invoke-Dashboard $option }
     'help' { Show-Help }
     default {
         Write-Host "Unknown command: $($arguments[0])"

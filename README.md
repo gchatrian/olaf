@@ -68,7 +68,7 @@ Olaf is built to grow into the assistant of the whole house. Planned directions:
 
 - **Home automation.** Lights, heating, plugs and sensors through Home Assistant or similar platforms: "turn off the heating, I'm back on Sunday".
 - **Cameras.** Watching home cameras with on-device AI and sending you a clip only when something happens.
-- **Real-time triggers.** Acting on events, not only on your messages: a new email, a sensor, a website change.
+- **Real-time triggers.** Acting on events, not only on your messages and at set times: a new email, a sensor, a website change.
 - **Several agents, the best one for each task.** One Olaf coordinating dedicated Claude Code sessions, each with the model that suits its job.
 - **Voice.** Voice messages in, short spoken answers out.
 
@@ -82,8 +82,10 @@ These are directions, not features of the current release. Contributions and ide
 - **Journal.** Every task is recorded in a dated journal file.
 - **Compact memory.** A nightly job summarizes the recent journal into a compact memory file and restarts the session, so context carries over from day to day.
 - **Supervised session.** The session starts at boot or login and is restarted automatically if it exits.
+- **Scheduled activities.** Olaf can carry out a request at a set time, once or regularly: "every weekday at 07:30 check my email and send me a summary". You create them from a terminal, from the web dashboard or by asking Olaf on Telegram, which saves them only after your confirmation. See [docs/scheduling.md](docs/scheduling.md).
 - **Remote access (optional).** With Tailscale you can reach Olaf's computer from anywhere, for example to restart Olaf when it does not reply on Telegram or to sign in to a website in its browser. See [docs/remote-access.md](docs/remote-access.md).
 - **Browser (optional).** With the Claude in Chrome extension, Olaf can use the Chrome browser on its own computer, with the websites you are signed in to there.
+- **Web dashboard (optional).** A password-protected page, served by Olaf's computer, shows the state of the installation and lets you start and stop the assistant, switch autostart and the nightly job on and off, change the settings and edit the rules from a browser. See [docs/dashboard.md](docs/dashboard.md).
 
 ## Requirements
 
@@ -131,6 +133,8 @@ The installer creates Olaf's working folder (`~/olaf` by default) and registers 
 | [docs/security.md](docs/security.md) | What Olaf can do, the risks, the built-in safeguards and how to harden an installation |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Diagnostics and fixes, by symptom |
 | [docs/remote-access.md](docs/remote-access.md) | Optional remote access with Tailscale, from outside your home network |
+| [docs/scheduling.md](docs/scheduling.md) | Scheduled activities: requests Olaf carries out at a set time, how to create them and how the time is written |
+| [docs/dashboard.md](docs/dashboard.md) | The optional web dashboard: turning it on, opening it from other devices, its sections, its commands |
 
 ## Architecture
 
@@ -147,6 +151,7 @@ The installer creates Olaf's working folder (`~/olaf` by default) and registers 
  always-on Claude Code session, running in Olaf's working folder
        |-- CLAUDE.md             rules
        |-- olaf.conf             settings
+       |-- schedule/             scheduled activities, one file each
        |-- journal/days/         journal, one file per day
        `-- journal/recent.md     compact memory, rewritten every night
 ```
@@ -155,6 +160,8 @@ The installer registers two components, both under the current user:
 
 - **Session**: starts at boot or login and is relaunched if it exits.
 - **Nightly job**: at a configurable time (03:45 by default) regenerates the compact memory from the journal and restarts the session.
+
+The session also runs the **scheduler**, which delivers the scheduled activities to it at their time. A third component, the **web dashboard**, is installed but stays off until you turn it on with `olaf dashboard on`. It runs as a separate service of the same user.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -168,13 +175,18 @@ The installer adds one command, identical on all platforms:
 
 | Command | Description |
 |---|---|
-| `olaf status` | Show service state, session, autostart, nightly job, Claude login, Telegram token and plugin |
+| `olaf status` | Show service state, session, autostart, nightly job, Claude login, Telegram token and plugin, dashboard |
 | `olaf start` | Start the session |
 | `olaf stop` | Stop the session |
 | `olaf restart` | Restart the session (required after editing `olaf.conf`) |
 | `olaf show` | Attach to the running session |
 | `olaf compact` | Run the nightly job now |
 | `olaf log` | Show the most recent log lines |
+| `olaf autostart on\|off` | Enable or disable the start of the session at boot or login |
+| `olaf nightly on\|off` | Enable or disable the scheduled nightly job (`on` also applies a new time) |
+| `olaf schedule` | List the scheduled activities; `show`, `add`, `on`, `off`, `run` and `remove` manage them |
+| `olaf send TEXT` | Type a message into the session, as the scheduler does |
+| `olaf dashboard` | Show the state of the web dashboard; `on`, `off`, `restart` and `password` manage it |
 | `olaf help` | List the commands |
 
 See [docs/usage.md](docs/usage.md) for details.
@@ -189,6 +201,8 @@ template/                        initial files: rules, settings, empty memory,
 unix/script/                     runtime scripts for Linux and macOS
 unix/systemd/, unix/launchd/     service templates for Linux and macOS
 windows/script/                  runtime scripts for Windows
+scheduler/                       scheduled activities: scheduler and "olaf schedule" command
+dashboard/                       web dashboard: server and page
 docs/                            documentation
 LICENSE                          MIT license
 ```
@@ -202,6 +216,8 @@ The repository contains no tokens, passwords or journals; these exist only on th
 - **Anyone who can write to Olaf can run commands on the host.** After pairing, restrict access with `/telegram:access policy allowlist`, as described in the installation guides.
 - **The bot token is a credential.** Do not share it or paste it into a chat.
 - **Confirmations for critical operations are rules, not a technical control.** The model follows them, but nothing enforces them at the system level.
+- **Scheduled requests run with nobody watching.** Schedule requests that report rather than act; critical operations still wait for your confirmation.
+- **The web dashboard is a second way in.** It is off by default, requires a password and answers only on Olaf's own computer unless you decide otherwise. Never expose its port to the internet.
 - **Prefer a dedicated machine** that holds no data you cannot afford to lose.
 
 The full discussion is in [docs/security.md](docs/security.md).

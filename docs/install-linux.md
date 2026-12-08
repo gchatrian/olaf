@@ -628,11 +628,15 @@ Required programs:
   [ok]      tmux    /usr/bin/tmux
 
 Working folder: /home/<user>/olaf
-  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh)
+  [copied]  script/ (common.sh start.sh service.sh nightly.sh olaf.sh dashboard.sh)
+  [copied]  script/scheduler/ (cli.js schedule.js scheduler.js)
+  [copied]  script/dashboard/ (server.js public/)
+  [copied]  script/templates/ (session.service nightly.service nightly.timer dashboard.service)
   [created] script/compaction-prompt.md
   [created] olaf.conf
   [created] CLAUDE.md
   [created] journal/recent.md
+  [created] schedule/
 
 Autostart and nightly job (every day at 03:45):
   [ok]      systemd units in /home/<user>/.config/systemd/user: olaf.service, olaf-nightly.service, olaf-nightly.timer
@@ -686,14 +690,23 @@ olaf help
 ```text
 Usage: olaf COMMAND
 
-  status     show whether Olaf is running, and its configuration state
-  start      start Olaf and enable autostart
-  stop       stop Olaf until "olaf start" or the next reboot
-  restart    stop and start Olaf (required after editing olaf.conf)
-  show       attach to Olaf's session
-  compact    run the nightly job now (compact memory and restart)
-  log        show the last lines of the logs
-  help       show this list
+  status              show whether Olaf is running, and its configuration state
+  start               start Olaf and enable autostart
+  stop                stop Olaf until "olaf start" or the next reboot
+  restart             stop and start Olaf (required after editing olaf.conf)
+  show                attach to Olaf's session
+  compact             run the nightly job now (compact memory and restart)
+  log                 show the last lines of the logs
+  autostart on|off    enable or disable the start of Olaf at boot
+  nightly on|off      enable or disable the scheduled nightly job
+                      ("on" also applies a new NIGHT_TIME)
+  schedule            list the scheduled activities ("olaf schedule help" for the other commands)
+  send TEXT           type a message into Olaf's session
+  dashboard           show the state of the web dashboard
+  dashboard on|off    start and enable the web dashboard, or stop and disable it
+  dashboard restart   restart the web dashboard
+  dashboard password  set the password of the web dashboard
+  help                show this list
 
 Working folder: /home/<user>/olaf
 ```
@@ -812,6 +825,7 @@ Olaf "olaf" - folder /home/<user>/olaf
                           Sign-in ends: between 2027-04-10 and 2027-04-13
   Telegram token:         configured
   Telegram plugin:        enabled in this folder
+  Dashboard:              off
 ```
 
 At this point the service is `stopped` and the session is `absent`, because Olaf has not been started yet. The two lines to check are the last ones: the token must be `configured` and the plugin `enabled in this folder`.
@@ -1028,6 +1042,7 @@ Olaf "olaf" - folder /home/<user>/olaf
                           Sign-in ends: between 2027-04-10 and 2027-04-13
   Telegram token:         configured
   Telegram plugin:        enabled in this folder
+  Dashboard:              off
 ```
 
 | Line | Meaning |
@@ -1287,6 +1302,8 @@ Olaf is installed, answers on Telegram, keeps the journal and starts again by it
 - **[usage.md](usage.md)**: daily use. What to ask, the `olaf` commands, what to do when the sign-in is about to expire, how to change the rules (`~/olaf/CLAUDE.md`) and the settings (`~/olaf/olaf.conf`, for example the model or the time of the nightly job), backup, moving to another computer and uninstalling.
 - **[security.md](security.md)**: what Olaf can do, the risks and how to reduce them. Read it before entrusting Olaf with anything important.
 - **[troubleshooting.md](troubleshooting.md)**: what to do when Olaf does not answer or something does not start.
+- **[scheduling.md](scheduling.md)**: scheduled activities. How to have Olaf carry out a request at a set time, once or regularly, for example a report every morning.
+- **[dashboard.md](dashboard.md)**: the optional web dashboard, a password-protected page from which Olaf can be started, stopped and configured in a browser. It is off after installation; the document explains how to turn it on and how to open it from other devices.
 
 ### 12.2 Command reference
 
@@ -1301,6 +1318,11 @@ All commands are entered **on the Raspberry Pi**, in the terminal. They are the 
 | `olaf show` | Attaches to Olaf's session (to leave it: Ctrl+b, release, then d). |
 | `olaf compact` | Runs the nightly job now (compact memory and restart). |
 | `olaf log` | Shows the last lines of the logs. |
+| `olaf autostart on`, `olaf autostart off` | Enables or disables the start of Olaf at boot. |
+| `olaf nightly on`, `olaf nightly off` | Enables or disables the scheduled nightly job. `on` also applies a new time. |
+| `olaf schedule` | Lists the scheduled activities. With `show`, `add`, `on`, `off`, `run` or `remove`, manages them: see [scheduling.md](scheduling.md). |
+| `olaf send <text>` | Types one message into Olaf's session. Used by the scheduler to deliver the scheduled activities. |
+| `olaf dashboard` | Shows the state of the web dashboard. With `on`, `off`, `restart` or `password`, manages it: see [dashboard.md](dashboard.md). |
 | `olaf help` | Shows the list of commands. |
 
 ### 12.3 Update Olaf
@@ -1324,5 +1346,7 @@ olaf restart
 ```
 
 The update replaces only the scripts. Your rules, your settings and the journal are not modified: the report of the installer marks them with `[kept]` and ends with `Update complete.`
+
+Because the update never modifies your rules, the report can contain a line that begins with `[note]` and says that `CLAUDE.md` has no rules for a function added by the new version, for example `CLAUDE.md has no rules for scheduled activities: see the usage guide to add them.` The text to add, and where, is in section 11 of [usage.md](usage.md), under "Rules for scheduled activities".
 
 Claude Code updates itself: no action is required.

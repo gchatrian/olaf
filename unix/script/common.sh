@@ -5,17 +5,19 @@
 #   - platform detection (Linux or macOS) and PATH setup;
 #   - olaf.conf parsing (the file is read, never sourced);
 #   - helpers: timestamped logging, command execution with a time limit,
-#     {{...}} placeholder substitution;
+#     {{...}} placeholder substitution, unit/plist generation from the templates;
 #   - service control:
 #       systemd_*  Linux, user units
 #       launchd_*  macOS, user LaunchAgents
-#       service_*  dispatch to the block for the current platform.
+#       service_*, autostart_*, nightly_*, dashboard_*
+#                  dispatch to the block for the current platform.
 #
 # Targets bash 3.2 (the macOS system shell) and BSD userland: no associative
 # arrays, no "timeout", no "date -d", no "sed -i".
 #
 # Development overrides (shorten the waits): OLAF_TEST_WAIT, OLAF_TEST_LONG_WAIT,
-# OLAF_TEST_MIN_RUNTIME, OLAF_TEST_FAST_EXITS (start.sh), OLAF_TEST_NIGHT_LIMIT (nightly.sh).
+# OLAF_TEST_MIN_RUNTIME, OLAF_TEST_FAST_EXITS (start.sh), OLAF_TEST_NIGHT_LIMIT (nightly.sh),
+# OLAF_TEST_SEND_READY (olaf.sh).
 
 # Variables set here are used by the scripts that source this file.
 # shellcheck disable=SC2034
@@ -134,9 +136,24 @@ positive_integer() {
     [ "${#1}" -le 5 ] && [ $((10#$1)) -gt 0 ]
 }
 
+# valid_address : an IPv4 or IPv6 address written in digits (no host names).
+valid_address() {
+    case "$1" in
+        ''|*[!0123456789abcdefABCDEF:.]*) return 1 ;;
+    esac
+    return 0
+}
+
+valid_port() {
+    case "$1" in
+        ''|*[!0123456789]*) return 1 ;;
+    esac
+    [ "${#1}" -le 5 ] && [ $((10#$1)) -ge 1024 ] && [ $((10#$1)) -le 65535 ]
+}
+
 # load_conf : reads olaf.conf and sets MODEL, EFFORT, PERMISSIONS, BROWSER,
-# MEMORY_DAYS, NIGHT_TIME, ID, CLAUDE_COMMAND. Returns 1 if olaf.conf is missing
-# or the ID is not valid.
+# MEMORY_DAYS, NIGHT_TIME, ID, CLAUDE_COMMAND, DASHBOARD_ADDRESS, DASHBOARD_PORT.
+# Returns 1 if olaf.conf is missing or the ID is not valid.
 load_conf() {
     # Without olaf.conf the ID would fall back to "olaf" and the scripts would
     # control a different installation.
@@ -160,6 +177,8 @@ load_conf() {
     NIGHT_TIME=$(conf_value NIGHT_TIME 03:45)
     ID=$(conf_value ID olaf)
     CLAUDE_COMMAND=$(conf_value CLAUDE_COMMAND claude)
+    DASHBOARD_ADDRESS=$(conf_value DASHBOARD_ADDRESS 127.0.0.1)
+    DASHBOARD_PORT=$(conf_value DASHBOARD_PORT 8484)
 
     if ! positive_integer "$MEMORY_DAYS"; then
         warn "MEMORY_DAYS=$MEMORY_DAYS in olaf.conf is not a positive integer: using 7."
@@ -169,6 +188,15 @@ load_conf() {
         warn "NIGHT_TIME=$NIGHT_TIME in olaf.conf is not a valid HH:MM time: using 03:45."
         NIGHT_TIME=03:45
     fi
+    if ! valid_address "$DASHBOARD_ADDRESS"; then
+        warn "DASHBOARD_ADDRESS=$DASHBOARD_ADDRESS in olaf.conf is not a valid address: using 127.0.0.1."
+        DASHBOARD_ADDRESS=127.0.0.1
+    fi
+    if ! valid_port "$DASHBOARD_PORT"; then
+        warn "DASHBOARD_PORT=$DASHBOARD_PORT in olaf.conf is not a port between 1024 and 65535: using 8484."
+        DASHBOARD_PORT=8484
+    fi
+    DASHBOARD_PORT=$((10#$DASHBOARD_PORT))
     if ! valid_id "$ID"; then
         error "ID=$ID in olaf.conf is not valid (lowercase letters, digits and hyphens only)."
         return 1
@@ -199,6 +227,33 @@ substitute() {
             }
             print out line
         }'
+}
+
+# template_dir : folder with the installed copies of the unit/plist templates.
+template_dir() { echo "$WORK_DIR/script/templates"; }
+
+# generate TEMPLATE DEST [xml] : copies a unit/plist template to DEST, filling in
+# {{ID}}, {{DIR}}, {{HOME}} and, from NIGHT_TIME, {{NIGHT_TIME}}, {{HOUR}} and
+# {{MINUTE}}. With "xml" the paths are escaped for the plist XML (& < >).
+# Explicit mode 644: launchd rejects a plist writable by others (for example with
+# umask 002), with an error that does not say so.
+generate() {
+    local d="$WORK_DIR" h="$HOME" hour="${NIGHT_TIME%%:*}" minute="${NIGHT_TIME#*:}"
+    if [ ! -f "$1" ]; then
+        error "template $1 not found: run install.sh again."
+        return 1
+    fi
+    if [ "${3:-}" = xml ]; then
+        d=$(printf '%s' "$d" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+        h=$(printf '%s' "$h" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+    fi
+    substitute '{{ID}}' "$ID" < "$1" \
+        | substitute '{{DIR}}' "$d" \
+        | substitute '{{NIGHT_TIME}}' "$NIGHT_TIME" \
+        | substitute '{{HOME}}' "$h" \
+        | substitute '{{HOUR}}' "$((10#$hour))" \
+        | substitute '{{MINUTE}}' "$((10#$minute))" > "$2.new" \
+        && chmod 644 "$2.new" && mv -f "$2.new" "$2"
 }
 
 # run_with_limit SECONDS INPUT OUTPUT COMMAND... :
@@ -324,6 +379,59 @@ systemd_linger() {
     [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]
 }
 
+# Autostart: the session unit enabled or disabled; a running session is not touched.
+systemd_autostart_on()  { systemctl --user enable --quiet "$ID.service"; }
+systemd_autostart_off() { systemctl --user disable --quiet "$ID.service"; }
+
+systemd_nightly_enabled() { [ "$(systemctl --user is-enabled "$ID-nightly.timer" 2>/dev/null)" = enabled ]; }
+
+# systemd_nightly_on : writes the timer again with the time in NIGHT_TIME and
+# enables it. The stamp file where systemd records the last run (Persistent=true)
+# is first set to "now": the next run is computed from it, and with an old stamp
+# (time just changed, or timer off for days) the nightly job would run at once and
+# restart a running session.
+systemd_nightly_on() {
+    mkdir -p "$UNIT_DIR" || return 1
+    if [ ! -f "$UNIT_DIR/$ID-nightly.service" ]; then
+        generate "$(template_dir)/nightly.service" "$UNIT_DIR/$ID-nightly.service" || return 1
+    fi
+    generate "$(template_dir)/nightly.timer" "$UNIT_DIR/$ID-nightly.timer" || return 1
+    systemctl --user daemon-reload || return 1
+    systemctl --user enable --quiet "$ID-nightly.timer" || return 1
+    touch "$(systemd_nightly_stamp)" 2>/dev/null
+    systemctl --user restart "$ID-nightly.timer"
+}
+
+systemd_nightly_off() { systemctl --user disable --now --quiet "$ID-nightly.timer"; }
+
+# Dashboard: the unit exists only while the dashboard is on.
+systemd_dashboard_unit()    { echo "$UNIT_DIR/$ID-dashboard.service"; }
+systemd_dashboard_active()  { systemctl --user is-active --quiet "$ID-dashboard.service"; }
+systemd_dashboard_enabled() {
+    [ -f "$(systemd_dashboard_unit)" ] \
+        && [ "$(systemctl --user is-enabled "$ID-dashboard.service" 2>/dev/null)" = enabled ]
+}
+
+# restart, not start: a dashboard that is already running loads the new unit and
+# the new files.
+systemd_dashboard_on() {
+    mkdir -p "$UNIT_DIR" || return 1
+    generate "$(template_dir)/dashboard.service" "$(systemd_dashboard_unit)" || return 1
+    systemctl --user daemon-reload || return 1
+    systemctl --user enable --quiet "$ID-dashboard.service" || return 1
+    systemctl --user restart "$ID-dashboard.service"
+}
+
+systemd_dashboard_off() {
+    if [ -f "$(systemd_dashboard_unit)" ]; then
+        systemctl --user disable --now --quiet "$ID-dashboard.service" || return 1
+        rm -f "$(systemd_dashboard_unit)"
+        systemctl --user daemon-reload
+        systemctl --user reset-failed "$ID-dashboard.service" >/dev/null 2>&1
+    fi
+    return 0
+}
+
 systemd_next_nightly() {
     local value
     value=$(systemctl --user show "$ID-nightly.timer" -p NextElapseUSecRealtime --value 2>/dev/null)
@@ -337,11 +445,13 @@ systemd_next_nightly() {
 # --- macOS: launchd (user LaunchAgents) --------------------------------------
 
 AGENTS_DIR="$HOME/Library/LaunchAgents"
-launchd_domain()        { echo "gui/$(id -u)"; }
-launchd_label()         { echo "local.$ID"; }
-launchd_nightly_label() { echo "local.$ID.nightly"; }
-launchd_plist()         { echo "$AGENTS_DIR/local.$ID.plist"; }
-launchd_nightly_plist() { echo "$AGENTS_DIR/local.$ID.nightly.plist"; }
+launchd_domain()          { echo "gui/$(id -u)"; }
+launchd_label()           { echo "local.$ID"; }
+launchd_nightly_label()   { echo "local.$ID.nightly"; }
+launchd_dashboard_label() { echo "local.$ID.dashboard"; }
+launchd_plist()           { echo "$AGENTS_DIR/local.$ID.plist"; }
+launchd_nightly_plist()   { echo "$AGENTS_DIR/local.$ID.nightly.plist"; }
+launchd_dashboard_plist() { echo "$AGENTS_DIR/local.$ID.dashboard.plist"; }
 
 launchd_prepare() {
     if ! have_command launchctl; then
@@ -407,13 +517,35 @@ launchd_state() {
     fi
 }
 
+# The session plist is what makes launchd start Olaf at login: it exists while
+# autostart is on. With autostart off the job can still be loaded (until logout)
+# and the plist is written again from the installed template when needed.
 launchd_installed() { [ -f "$(launchd_plist)" ]; }
+launchd_available() {
+    launchd_installed || launchd_loaded "$(launchd_label)" || [ -f "$(template_dir)/session.plist" ]
+}
+
+# launchd_generate TEMPLATE PLIST : writes a LaunchAgent from a template and checks it.
+launchd_generate() {
+    mkdir -p "$AGENTS_DIR" || return 1
+    generate "$1" "$2" xml || return 1
+    if have_command plutil; then
+        plutil -lint "$2" >/dev/null || return 1
+    fi
+    return 0
+}
+
+launchd_autostart_on()  { launchd_generate "$(template_dir)/session.plist" "$(launchd_plist)"; }
+launchd_autostart_off() { rm -f "$(launchd_plist)"; }
 
 launchd_start() {
     if launchd_loaded "$(launchd_label)"; then
         # Already loaded: kickstart it, leaving a running session untouched.
         launchctl kickstart "$(launchd_domain)/$(launchd_label)"
     else
+        if ! launchd_installed; then
+            launchd_autostart_on || return 1
+        fi
         launchd_load "$(launchd_plist)" "$(launchd_label)"
     fi
 }
@@ -462,6 +594,34 @@ launchd_nightly_installed() { launchd_loaded "$(launchd_nightly_label)"; }
 # kickstart returns immediately: progress is followed with "olaf log".
 launchd_nightly_now()       { launchctl kickstart "$(launchd_domain)/$(launchd_nightly_label)"; }
 
+# The nightly plist exists only while the nightly job is on.
+launchd_nightly_enabled() { [ -f "$(launchd_nightly_plist)" ]; }
+launchd_nightly_on() {
+    launchd_generate "$(template_dir)/nightly.plist" "$(launchd_nightly_plist)" || return 1
+    launchd_load "$(launchd_nightly_plist)" "$(launchd_nightly_label)"
+}
+# The plist is removed only after a successful unload: otherwise the job would
+# still run tonight while the state reads "off".
+launchd_nightly_off() {
+    launchd_unload "$(launchd_nightly_label)" || return 1
+    rm -f "$(launchd_nightly_plist)"
+}
+
+# Dashboard: same mechanism, the plist exists only while the dashboard is on.
+launchd_dashboard_enabled() { [ -f "$(launchd_dashboard_plist)" ]; }
+launchd_dashboard_active() {
+    launchctl print "$(launchd_domain)/$(launchd_dashboard_label)" 2>/dev/null | grep -q 'state = running'
+}
+launchd_dashboard_on() {
+    launchd_unload "$(launchd_dashboard_label)" || return 1
+    launchd_generate "$(template_dir)/dashboard.plist" "$(launchd_dashboard_plist)" || return 1
+    launchd_load "$(launchd_dashboard_plist)" "$(launchd_dashboard_label)"
+}
+launchd_dashboard_off() {
+    launchd_unload "$(launchd_dashboard_label)" || return 1
+    rm -f "$(launchd_dashboard_plist)"
+}
+
 # --- Platform dispatch -------------------------------------------------------
 
 service_prepare() {
@@ -474,7 +634,7 @@ service_prepare() {
 
 service_active()    { if [ "$PLATFORM" = linux ]; then systemd_active;    else launchd_active;    fi; }
 service_state()     { if [ "$PLATFORM" = linux ]; then systemd_state;     else launchd_state;     fi; }
-service_installed() { if [ "$PLATFORM" = linux ]; then systemd_installed; else launchd_installed; fi; }
+service_installed() { if [ "$PLATFORM" = linux ]; then systemd_installed; else launchd_available; fi; }
 service_start()     { if [ "$PLATFORM" = linux ]; then systemd_start;     else launchd_start;     fi; }
 service_stop()      { if [ "$PLATFORM" = linux ]; then systemd_stop;      else launchd_stop;      fi; }
 service_restart()   { if [ "$PLATFORM" = linux ]; then systemd_restart;   else launchd_restart;   fi; }
@@ -488,4 +648,57 @@ service_nightly_restart() {
     else
         launchd_terminate_service
     fi
+}
+
+# Autostart of the session, schedule of the nightly job, dashboard service.
+autostart_enabled() { if [ "$PLATFORM" = linux ]; then systemd_enabled;       else launchd_installed;     fi; }
+autostart_on()      { if [ "$PLATFORM" = linux ]; then systemd_autostart_on;  else launchd_autostart_on;  fi; }
+autostart_off()     { if [ "$PLATFORM" = linux ]; then systemd_autostart_off; else launchd_autostart_off; fi; }
+
+nightly_enabled()   { if [ "$PLATFORM" = linux ]; then systemd_nightly_enabled; else launchd_nightly_enabled; fi; }
+nightly_on()        { if [ "$PLATFORM" = linux ]; then systemd_nightly_on;      else launchd_nightly_on;      fi; }
+nightly_off()       { if [ "$PLATFORM" = linux ]; then systemd_nightly_off;     else launchd_nightly_off;     fi; }
+
+dashboard_enabled() { if [ "$PLATFORM" = linux ]; then systemd_dashboard_enabled; else launchd_dashboard_enabled; fi; }
+dashboard_active()  { if [ "$PLATFORM" = linux ]; then systemd_dashboard_active;  else launchd_dashboard_active;  fi; }
+# dashboard_service_on : (re)generates the service definition and (re)starts it.
+dashboard_service_on()  { if [ "$PLATFORM" = linux ]; then systemd_dashboard_on;  else launchd_dashboard_on;  fi; }
+dashboard_service_off() { if [ "$PLATFORM" = linux ]; then systemd_dashboard_off; else launchd_dashboard_off; fi; }
+
+# --- Dashboard: is it answering? ---------------------------------------------
+# The server writes "dashboard: listening on <url>" to log/dashboard.log once it
+# accepts connections, and "..., not starting." when it gives up.
+
+# dashboard_logged_since TEXT TIME : true if the last line of the log that contains
+# TEXT was written at TIME ("YYYY-MM-DD HH:MM:SS") or later.
+dashboard_logged_since() {
+    local last
+    last=$(grep -F "$1" "$WORK_DIR/log/dashboard.log" 2>/dev/null | tail -n 1 | cut -c1-19)
+    [ -n "$last" ] && [ ! "$last" \< "$2" ]
+}
+
+# dashboard_wait TIME : waits for a dashboard started at TIME to accept
+# connections. The server retries a busy port for 10 seconds before giving up: the
+# wait is a little longer, and ends at once when the server logs that it gave up.
+dashboard_wait() {
+    local n=0
+    while [ "$n" -lt 12 ]; do
+        if dashboard_active && dashboard_logged_since 'dashboard: listening on ' "$1"; then
+            return 0
+        fi
+        if dashboard_logged_since 'not starting' "$1"; then
+            return 1
+        fi
+        sleep 1
+        n=$((n + 1))
+    done
+    return 1
+}
+
+# dashboard_running : the service is active and its last word in the log is not
+# "not starting".
+dashboard_running() {
+    dashboard_active || return 1
+    ! grep -E 'dashboard: (listening on |.*not starting)' "$WORK_DIR/log/dashboard.log" 2>/dev/null \
+        | tail -n 1 | grep -q 'not starting'
 }

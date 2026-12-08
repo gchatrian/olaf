@@ -1,0 +1,20 @@
+# Template of the systemd user unit for Olaf's web dashboard.
+# "olaf dashboard on" copies it to ~/.config/systemd/user/{{ID}}-dashboard.service,
+# replacing {{ID}} and {{DIR}}, and enables it; "olaf dashboard off" removes it.
+#
+# Restart=on-failure: the server exits with 0 when it cannot start because of its
+# configuration (no password, port in use), so it is not relaunched in a loop;
+# after a crash it is relaunched.
+
+[Unit]
+Description=Olaf ({{ID}}) - web dashboard
+
+[Service]
+Type=simple
+WorkingDirectory={{DIR}}
+ExecStart={{DIR}}/script/dashboard.sh
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target

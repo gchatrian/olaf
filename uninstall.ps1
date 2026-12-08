@@ -3,7 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 [-Dir DIR] [-Id ID]
 #
 # Stops Olaf and removes autostart (scheduled task or shortcut in the Startup folder),
-# the nightly job and the command %USERPROFILE%\.local\bin\<ID>.cmd.
+# the nightly job, the web dashboard (if it is on) and the command
+# %USERPROFILE%\.local\bin\<ID>.cmd.
 # The working folder is NOT touched: journal, memory, rules and settings stay in place.
 
 param(
@@ -57,6 +58,11 @@ if ($hasConf -and $conf['ID'] -ne $Id) {
         Write-Host 'Error: Olaf was not stopped.'
         Write-Host $adminHint
     }
+    if (-not (Stop-OlafDashboard $Dir $Id)) {
+        $failures++
+        Write-Host 'Error: the dashboard was not stopped.'
+        Write-Host $adminHint
+    }
 }
 
 # 2. Scheduled tasks and shortcut.
@@ -72,6 +78,14 @@ foreach ($name in @($Id, "$Id-nightly")) {
         Write-Host "Error: cannot remove the scheduled task `"$name`": $($_.Exception.Message)"
         Write-Host $adminHint
     }
+}
+# The dashboard task exists only if the dashboard is on.
+try {
+    if (Unregister-OlafTask "$Id-dashboard") { Write-Host "  [removed] scheduled task `"$Id-dashboard`"" }
+} catch {
+    $failures++
+    Write-Host "Error: cannot remove the scheduled task `"$Id-dashboard`": $($_.Exception.Message)"
+    Write-Host $adminHint
 }
 try {
     if (Remove-OlafStartupShortcut $Id) { Write-Host '  [removed] shortcut in the Startup folder' }

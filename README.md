@@ -20,7 +20,7 @@ Olaf has two jobs.
 - **Social media.** Collect replies and mentions on X, draft answers and posts, publish only after your OK.
 - **Email.** Summarize what arrived, draft replies, tell you on Telegram when something important comes in.
 - **Your projects.** Run long jobs on the home computer and tell you when they are done.
-- **Reminders and follow-ups.** Everything pending is written down in its journal, so it can remind you tomorrow of what you left open today.
+- **Reminders and routines.** Ask for something at a set time, once or regularly: a reminder on a given date, a report every morning. Everything pending is also written down in its journal, so it can remind you tomorrow of what you left open today.
 
 Anything you can describe in a sentence and that a computer with a browser can do is a candidate. You add a new skill by writing a rule in plain English in its `CLAUDE.md`.
 
@@ -32,7 +32,25 @@ From what works right after installation, to the optional browser, to hardware.
 
 The animation at the top shows the basic job. You ask how much disk space is left and get the answer. You ask to delete the backups older than 30 days: these are files Olaf did not create, so it stops, tells you what it is about to delete and waits for your OK. After the deletion it confirms and records everything in the day's journal.
 
-### 2. Website statistics, through the browser
+### 2. A report every morning, on a schedule
+
+You want to find the state of the computer in the chat every morning, without asking. You tell Olaf once:
+
+> **You:** Every morning at 8 tell me how much disk space is left and whether system updates are waiting.
+>
+> **Olaf:** I am going to save this scheduled activity. Name: Morning report. When: every day at 08:00. Request: "Tell me how much disk space is left on this computer and whether system updates are waiting." Do you confirm?
+>
+> **You:** OK
+>
+> **Olaf:** Saved. The next run is tomorrow at 08:00.
+
+From then on the request reaches Olaf every day at 08:00, as if you had just sent it, and the answer arrives on Telegram. A single date works in the same way: "on 15 January at 10:00 remind me to renew the domain". With the browser set up, the same mechanism covers a morning summary of your email or of your site's visitors.
+
+![The Schedule section of the web dashboard, with five scheduled activities, their times and their next and last run](docs/images/dashboard-schedule.png)
+
+Each activity is a small text file in Olaf's folder. You can also create, change, suspend and remove activities from a terminal with `olaf schedule` or, as in the picture, from the web dashboard. A scheduled request is carried out with nobody watching: critical operations still wait for your confirmation on Telegram. Details: [docs/scheduling.md](docs/scheduling.md).
+
+### 3. Website statistics, through the browser
 
 You run a small website and want to know how it is doing, without opening a laptop. Once, on Olaf's computer, you sign in to the site's analytics dashboard in Chrome. From then on, from your phone:
 
@@ -42,7 +60,7 @@ You run a small website and want to know how it is doing, without opening a lapt
 
 Olaf opens the dashboard in Chrome, reads the figures and replies in the chat.
 
-### 3. Managing an X account, through the browser
+### 4. Managing an X account, through the browser
 
 You are signed in to your X account in Chrome on Olaf's computer. From your phone you ask what is new; Olaf reads the notifications, drafts a reply without sending it, and posts it only after your OK.
 
@@ -52,7 +70,7 @@ In the same way you can ask Olaf to draft a post from a few notes, collect the q
 
 The same works for any website you use through a browser: checking an order, reading a report, filling in a form for you to review. Olaf never types your passwords: you do the logins yourself, and actions such as sending, buying or publishing still require your confirmation. Setup and rules: [docs/usage.md](docs/usage.md#10-browser-use-optional); risks: [docs/security.md](docs/security.md).
 
-### 4. Watering chili peppers: sensors, weather and a valve (in progress)
+### 5. Watering chili peppers: sensors, weather and a valve (in progress)
 
 Here the assistant meets the physical world. In the garden, a Raspberry Pi Pico W runs on a solar panel and a battery. It reads soil moisture sensors, a thermometer and the panel and battery voltages, and drives a latching solenoid valve on the irrigation line. It sends its telemetry over Wi-Fi to Olaf.
 
@@ -85,7 +103,22 @@ These are directions, not features of the current release. Contributions and ide
 - **Scheduled activities.** Olaf can carry out a request at a set time, once or regularly: "every weekday at 07:30 check my email and send me a summary". You create them from a terminal, from the web dashboard or by asking Olaf on Telegram, which saves them only after your confirmation. See [docs/scheduling.md](docs/scheduling.md).
 - **Remote access (optional).** With Tailscale you can reach Olaf's computer from anywhere, for example to restart Olaf when it does not reply on Telegram or to sign in to a website in its browser. See [docs/remote-access.md](docs/remote-access.md).
 - **Browser (optional).** With the Claude in Chrome extension, Olaf can use the Chrome browser on its own computer, with the websites you are signed in to there.
-- **Web dashboard (optional).** A password-protected page, served by Olaf's computer, shows the state of the installation and lets you start and stop the assistant, switch autostart and the nightly job on and off, change the settings and edit the rules from a browser. See [docs/dashboard.md](docs/dashboard.md).
+- **Web dashboard (optional).** A password-protected page, served by Olaf's computer, shows the state of the installation and lets you start and stop the assistant, switch autostart and the nightly job on and off, change the settings, edit the rules, manage the scheduled activities and read the journal and the logs from a browser. See [docs/dashboard.md](docs/dashboard.md).
+
+## The web dashboard
+
+Olaf is operated from Telegram and, on its own computer, from a terminal. The optional web dashboard adds a page in the browser for what is awkward to do in a chat: seeing the state of the installation at a glance, starting, stopping and restarting the assistant, switching autostart and the nightly job on and off, changing the settings, editing the rules, managing the scheduled activities, reading the journal and the logs.
+
+![The Overview section of the web dashboard: the state of the assistant, the nightly job, the Telegram connection, the Claude settings and the dashboard itself](docs/images/dashboard.png)
+
+The dashboard is off until you set its password and turn it on:
+
+```bash
+olaf dashboard password
+olaf dashboard on
+```
+
+It then answers at `http://127.0.0.1:8484`, on Olaf's own computer only, unless you decide otherwise. To open it from your phone or from another computer, see [docs/remote-access.md](docs/remote-access.md). Everything else is in [docs/dashboard.md](docs/dashboard.md).
 
 ## Requirements
 
@@ -123,7 +156,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 `<repository-url>` is the URL shown by the **Code** button on the repository page.
 
-The installer creates Olaf's working folder (`~/olaf` by default) and registers the session and the nightly job for the current user. It does not require administrator privileges. Connecting the Telegram bot and pairing your account are covered in the guides.
+The installer creates Olaf's working folder (`~/olaf` by default) and registers the session and the nightly job for the current user. The scheduler and the web dashboard are installed with them; the dashboard stays off until you turn it on. It does not require administrator privileges. Connecting the Telegram bot and pairing your account are covered in the guides.
 
 ## Documentation
 
@@ -168,6 +201,8 @@ The session also runs the **scheduler**, which delivers the scheduled activities
 | Autostart | systemd user service | LaunchAgent | Scheduled task |
 | Session host | `tmux` | `tmux` | PowerShell window |
 | Nightly job | systemd user timer | LaunchAgent with a calendar interval | Scheduled task |
+| Scheduler | Started and stopped with the session | Started and stopped with the session | Started and stopped with the session |
+| Web dashboard (optional) | systemd user service | LaunchAgent | Scheduled task |
 
 ## The `olaf` command
 

@@ -16,6 +16,7 @@ It runs as a user-level service on Linux, macOS or Windows. You send it tasks in
 - **Journal.** Every task is recorded in a dated journal file.
 - **Compact memory.** A nightly job summarizes the recent journal into a compact memory file and restarts the session, so context carries over from day to day.
 - **Supervised session.** The session starts at boot or login and is restarted automatically if it exits.
+- **Remote access (optional).** With Tailscale you can reach Olaf's computer from anywhere, for example to restart Olaf when it does not reply on Telegram or to sign in to a website in its browser. See [docs/remote-access.md](docs/remote-access.md).
 - **Browser (optional).** With the Claude in Chrome extension, Olaf can use the Chrome browser on its own computer, with the websites you are signed in to there.
 
 ### Example: Olaf with Claude in Chrome
@@ -89,6 +90,7 @@ The installer creates Olaf's working folder (`~/olaf` by default) and registers 
 | [docs/usage.md](docs/usage.md) | Daily operation, the `olaf` command, configuration reference, updates, backup, uninstallation |
 | [docs/security.md](docs/security.md) | What Olaf can do, the risks, the built-in safeguards and how to harden an installation |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Diagnostics and fixes, by symptom |
+| [docs/remote-access.md](docs/remote-access.md) | Optional remote access with Tailscale, from outside your home network |
 
 ## Architecture
 

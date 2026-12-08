@@ -16,6 +16,33 @@ It runs as a user-level service on Linux, macOS or Windows. You send it tasks in
 - **Journal.** Every task is recorded in a dated journal file.
 - **Compact memory.** A nightly job summarizes the recent journal into a compact memory file and restarts the session, so context carries over from day to day.
 - **Supervised session.** The session starts at boot or login and is restarted automatically if it exits.
+- **Browser (optional).** With the Claude in Chrome extension, Olaf can use the Chrome browser on its own computer, with the websites you are signed in to there.
+
+### Example: Olaf with Claude in Chrome
+
+You run a small website and want to know how it is doing, without opening a laptop. Once, on Olaf's computer, you sign in to the site's analytics dashboard in Chrome. From then on, from your phone:
+
+> **You:** How many real visitors did the site have this week, and which pages did they read?
+>
+> **Olaf:** 14 visits in 7 days, 3 of them yesterday. Most read: the home page and two articles. Almost all other traffic was bots.
+
+Olaf opens the dashboard in Chrome, reads the figures and replies in the chat.
+
+### Example: managing an X account
+
+You are signed in to your X account in Chrome on Olaf's computer. From your phone:
+
+> **You:** Anything new on X?
+>
+> **Olaf:** 3 replies and 2 mentions since this morning. One asks where to find the installation guide: here is a draft answer. Shall I post it?
+>
+> **You:** OK.
+>
+> **Olaf:** Posted.
+
+In the same way you can ask Olaf to draft a post from a few notes, collect the questions people ask under your posts, or check how your last posts performed. Olaf only reads on its own: every post, reply or message goes out only after you have seen it and said OK. Follow X's rules on automated accounts.
+
+The same works for any website you use through a browser: checking an order, reading a report, filling in a form for you to review. Olaf never types your passwords: you do the logins yourself, and actions such as sending, buying or publishing still require your confirmation. Setup and rules: [docs/usage.md](docs/usage.md#10-browser-use-optional); risks: [docs/security.md](docs/security.md).
 
 ## Requirements
 

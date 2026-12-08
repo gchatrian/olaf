@@ -1,10 +1,38 @@
 # Olaf
 
-Olaf turns [Claude Code](https://claude.com/claude-code) into an always-on system administrator and personal assistant for a single computer, operated from Telegram.
+Olaf turns [Claude Code](https://claude.com/claude-code) into an always-on **personal assistant** that lives on a computer at home and that you talk to from Telegram. It is also that computer's **system administrator**.
 
 ![Olaf at work: a request sent from Telegram, the confirmation asked before a critical operation, and the journal written on the host](docs/images/demo.gif)
 
-It runs as a user-level service on Linux, macOS or Windows. You send it tasks in a Telegram chat ("how much disk space is left?", "install this package", "update the system"); it carries them out on the machine and reports back.
+It runs as a user-level service on Linux, macOS or Windows. You send it tasks in a Telegram chat, by text or from your phone wherever you are; it carries them out and reports back.
+
+## Not just a sysadmin: a personal assistant
+
+Olaf has two jobs.
+
+**System administrator.** It looks after the computer it runs on: "how much disk space is left?", "install this package", "update the system", "why is the network slow?". It installs, configures and fixes, and asks you before anything risky.
+
+**Personal assistant.** The same agent works for you, not only for the machine. Because it never switches off, remembers what happened on previous days and can use a browser with your accounts, you can hand it the small recurring jobs of your day:
+
+- **Your websites and accounts.** Check your site's visitors, read a dashboard, follow an order, fill in a form for you to review.
+- **Social media.** Collect replies and mentions on X, draft answers and posts, publish only after your OK.
+- **Email.** Summarize what arrived, draft replies, tell you on Telegram when something important comes in.
+- **Your projects.** Run long jobs on the home computer and tell you when they are done.
+- **Reminders and follow-ups.** Everything pending is written down in its journal, so it can remind you tomorrow of what you left open today.
+
+Anything you can describe in a sentence and that a computer with a browser can do is a candidate. You add a new skill by writing a rule in plain English in its `CLAUDE.md`.
+
+## Where it is going
+
+Olaf is built to grow into the assistant of the whole house. Planned directions:
+
+- **Home automation.** Lights, heating, plugs and sensors through Home Assistant or similar platforms: "turn off the heating, I'm back on Sunday".
+- **Cameras.** Watching home cameras with on-device AI and sending you a clip only when something happens.
+- **Real-time triggers.** Acting on events, not only on your messages: a new email, a sensor, a website change.
+- **Several agents, the best one for each task.** One Olaf coordinating dedicated Claude Code sessions, each with the model that suits its job.
+- **Voice.** Voice messages in, short spoken answers out.
+
+These are directions, not features of the current release. Contributions and ideas are welcome.
 
 > **Warning:** Olaf executes real commands on the host and, in the default configuration, does so without asking for permission each time. Read [docs/security.md](docs/security.md) before leaving it unattended.
 
@@ -31,15 +59,9 @@ Olaf opens the dashboard in Chrome, reads the figures and replies in the chat.
 
 ### Example: managing an X account
 
-You are signed in to your X account in Chrome on Olaf's computer. From your phone:
+You are signed in to your X account in Chrome on Olaf's computer. From your phone you ask what is new; Olaf reads the notifications, drafts a reply without sending it, and posts it only after your OK.
 
-> **You:** Anything new on X?
->
-> **Olaf:** 3 replies and 2 mentions since this morning. One asks where to find the installation guide: here is a draft answer. Shall I post it?
->
-> **You:** OK.
->
-> **Olaf:** Posted.
+![Olaf managing an X account: the request on Telegram, the reply drafted in Chrome, the confirmation and the journal entry](docs/images/x-account.gif)
 
 In the same way you can ask Olaf to draft a post from a few notes, collect the questions people ask under your posts, or check how your last posts performed. Olaf only reads on its own: every post, reply or message goes out only after you have seen it and said OK. Follow X's rules on automated accounts.
 

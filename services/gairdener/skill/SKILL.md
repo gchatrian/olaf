@@ -249,13 +249,17 @@ time, and wait for my answer at each step.
    sensor dry in the air and you read its raw value from `sensors` after a
    `measure`; then I put it in a glass of water up to the line and you read it
    again; then `olaf gairdener device calibrate NAME SENSOR DRY WET`.
-8. **Safety rule of the device.** Tell me that the device can water on its own
-   when it has not reached this computer for a long time, so that an outage does
-   not leave the plants dry, and that this rule is off. If the moisture sensors
-   are calibrated, ask whether I want it and with which values (sensor, moisture
-   below which to water, dose, hours without contact), and set it with
-   `olaf gairdener device failsafe NAME on SENSOR PERCENT SECONDS --after HOURS`
-   only with the values I confirm.
+8. **Safety rule of the device.** The device waters on its own when it has not
+   reached this computer for a long time, so that an outage does not leave the
+   plants dry. The rule is on from the start. Read the row `Failsafe` of
+   `olaf gairdener status` and tell me what it says: after how many hours, which
+   sensor, below which moisture, how many seconds. Tell me that it relies on the
+   calibration of that sensor. Ask whether these values suit the plants, and
+   change them with
+   `olaf gairdener device failsafe NAME on SENSOR PERCENT SECONDS --after HOURS`,
+   or turn the rule off with `olaf gairdener device failsafe NAME off`, only as
+   I say. If I skipped the calibration, say clearly that until it is done the
+   rule may water on a wrong reading, and ask whether to turn it off meanwhile.
 9. **What happens next.** Tell me in a few lines: the two daily reviews and their
    times, the autonomy in force and what it means, and that I can watch and
    command everything from the Gairdener page of the dashboard.

@@ -29,7 +29,8 @@
     };
     // What the sensors every device has are called, until they are given a label.
     const KNOWN = { vbat: 'Battery', vpanel: 'Solar panel', rssi: 'Signal', uptime: 'Time since start' };
-    const FAILSAFE = { enabled: false, after_h: 24, sensor: 'soil1', below_pct: 30, dose_s: 30, min_vbat_mv: 3300 };
+    // What the firmware does until it is told otherwise: shown while the device has not reported its own.
+    const FAILSAFE = { enabled: true, after_h: 24, sensor: 'soil1', below_pct: 30, dose_s: 45, min_vbat_mv: 3300 };
 
     let state = null;          // the last answer of api/state
     let offset = 0;            // clock of Olaf's computer minus the clock of this device, in seconds
@@ -1246,6 +1247,12 @@
         } else if (!device.configurable) {
             remark = 'Its settings can be changed while it is connected.';
         }
+        // What the device does on its own, as the device itself reported it.
+        const rule = !wait && device.config && device.config.failsafe ? device.config.failsafe : null;
+        const own = !rule ? '' : rule.enabled ?
+            'Failsafe on: after ' + plural(rule.after_h, 'hour') + ' without this computer, it waters for ' + rule.dose_s +
+                ' seconds, at most once a day, when ' + rule.sensor + ' is below ' + rule.below_pct + ' %.' :
+            'Failsafe off: the device never waters on its own.';
         const link = wait ? pill('warn', 'Waiting for its device') :
             pill(device.connected ? 'good' : 'bad', device.connected ? 'Connected' : 'Not connected');
         return el('div', { class: 'activity' }, [
@@ -1253,6 +1260,7 @@
                 el('span', { class: 'activity-name', text: name }), el('span', { class: 'tag', text: device.id }), ' ', link,
                 el('div', { class: 'activity-runs', text: facts.join(' \u00b7 ') }),
                 remark ? el('p', { class: 'hint', text: remark }) : null,
+                own ? el('p', { class: 'hint', text: own }) : null,
             ]),
             el('div', { class: 'activity-side' }, buttons),
         ]);
@@ -1261,7 +1269,7 @@
     function renderManage() {
         const key = JSON.stringify([state.broker, state.devices.map((device) => [device.id, device.label, device.connected,
             device.legacy, device.configurable, device.firmware, device.paired, device.pairing, device.hardware, device.model,
-            device.created, Boolean(device.lastSeen)])]);
+            device.created, Boolean(device.lastSeen), device.config && device.config.failsafe])]);
         if (key === manageDrawn) return;
         manageDrawn = key;
         setText($('broker-line'), 'The devices connect to port ' + state.broker.port + ' of ' + addressText(state.broker.addresses) + '.');

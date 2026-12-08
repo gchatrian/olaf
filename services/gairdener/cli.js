@@ -210,6 +210,12 @@ function showDevice(device, now) {
             (sensor.label !== sensor.id ? ' - "' + sensor.label + '"' : ''));
     }
     if (device.plan) row('Plan', planLine(device.plan));
+    const rule = device.config && device.config.failsafe;
+    if (rule) {
+        row('Failsafe', rule.enabled ? 'on: after ' + plural(rule.after_h, 'hour') + ' without this computer, ' + rule.dose_s +
+            ' s at most once a day when ' + rule.sensor + ' is below ' + rule.below_pct + '%' :
+            'off: the device never waters on its own');
+    }
     if (device.pairing) row('Pairing', 'a new pairing code is valid until ' + stamp(device.pairing.until).slice(11));
 }
 
@@ -531,7 +537,7 @@ async function deviceCommand(words, options) {
             const current = device.config && device.config.failsafe ? device.config.failsafe : null;
             let failsafe;
             if (words[2] === 'off') {
-                failsafe = Object.assign({ after_h: 24, sensor: 'soil1', below_pct: 30, dose_s: 30, min_vbat_mv: 3300 }, current, { enabled: false });
+                failsafe = Object.assign({ after_h: 24, sensor: 'soil1', below_pct: 30, dose_s: 45, min_vbat_mv: 3300 }, current, { enabled: false });
             } else {
                 if (words.length !== 6) usage('device failsafe NAME on SENSOR PERCENT SECONDS [--after HOURS] [--battery MILLIVOLTS]');
                 failsafe = {

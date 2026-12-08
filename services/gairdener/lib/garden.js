@@ -473,6 +473,35 @@ function createGarden(parts) {
         store.touchState();
     }
 
+    // The settings a device reports in its "hello", read leniently: what cannot be
+    // understood is left out, and null means that nothing usable was reported.
+    function reportedConfig(given) {
+        if (!given || typeof given !== 'object' || Array.isArray(given)) return null;
+        const whole = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
+        const config = {};
+        if (whole(given.publish_s, 1, 86400)) config.publish_s = given.publish_s;
+        if (given.soil && typeof given.soil === 'object' && !Array.isArray(given.soil)) {
+            const soil = {};
+            for (const sensor of Object.keys(given.soil).slice(0, 16)) {
+                const pair = given.soil[sensor];
+                if (SENSOR_ID.test(sensor) && Array.isArray(pair) && pair.length === 2 &&
+                    whole(pair[0], 0, 65535) && whole(pair[1], 0, 65535)) soil[sensor] = [pair[0], pair[1]];
+            }
+            if (Object.keys(soil).length > 0) config.soil = soil;
+        }
+        const rule = given.failsafe;
+        if (rule && typeof rule === 'object' && typeof rule.enabled === 'boolean' &&
+            typeof rule.sensor === 'string' && (rule.sensor === '' || SENSOR_ID.test(rule.sensor)) &&
+            whole(rule.after_h, 1, 8760) && whole(rule.below_pct, 0, 100) && whole(rule.dose_s, 1, 86400) &&
+            whole(rule.min_vbat_mv, 0, 10000)) {
+            config.failsafe = {
+                enabled: rule.enabled, after_h: rule.after_h, sensor: rule.sensor,
+                below_pct: rule.below_pct, dose_s: rule.dose_s, min_vbat_mv: rule.min_vbat_mv,
+            };
+        }
+        return Object.keys(config).length > 0 ? config : null;
+    }
+
     function onHello(id, data) {
         const device = registry.devices[id];
         const lv = liveOf(id);
@@ -483,6 +512,12 @@ function createGarden(parts) {
         device.caps = caps;
         if (typeof data.fw === 'string' && /^[0-9A-Za-z.-]{1,20}$/.test(data.fw) && device.firmware !== data.fw) {
             device.firmware = data.fw;
+            changed = true;
+        }
+        // The device says which settings it keeps: what it says replaces what was known here.
+        const reported = reportedConfig(data.config);
+        if (reported && JSON.stringify(reported) !== JSON.stringify(device.config || null)) {
+            device.config = reported;
             changed = true;
         }
         if (changed) store.saveDevices();
@@ -642,6 +677,8 @@ function createGarden(parts) {
         device.model = text(hello.model, /^[A-Za-z0-9-]{1,20}$/);
         const firmware = text(hello.fw, /^[0-9A-Za-z.-]{1,20}$/);
         if (firmware) device.firmware = firmware;
+        // The settings known here were those of the board paired before: this one reports its own.
+        delete device.config;
         store.saveDevices();
         // A device that was using the previous password has to be paired again.
         broker.disconnect(id, 'another device was paired in its place');

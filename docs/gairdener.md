@@ -56,7 +56,7 @@ The web dashboard is optional: everything can be done from a terminal and throug
 
 | Part | What it does |
 |---|---|
-| **Device** | Reads its sensors and sends the readings. Opens the valve when told, for the seconds it is told, and closes it by itself. Keeps a safety rule of its own for when it cannot reach the computer. |
+| **Device** | Reads its sensors and sends the readings. Opens the valve when told, for the seconds it is told, and closes it by itself. Has a safety rule of its own: when it has not reached the computer for a day, it waters a small dose by itself if the soil is very dry. |
 | **Service** | A process on Olaf's computer, kept running by the system. It contains the MQTT broker the devices connect to, so no other program has to be installed. It stores the readings as text files, follows every watering until the device confirms that the valve is closed, enforces the limits and runs the plans. |
 | **Olaf** | Receives the rules of the service while the service is on, reads its state with the `olaf gairdener` command, and decides. Two scheduled activities ask it for a review every morning and every evening. The service reports problems to it with events. |
 | **You** | Talk to Olaf on Telegram, and use the command or the page in the dashboard when you want to look or act yourself. |
@@ -67,7 +67,7 @@ Who decides what:
 - **Olaf decides within the autonomy you give it.** With `AUTONOMY=ask`, the default, Olaf proposes each watering and waits for your OK on Telegram. With `AUTONOMY=auto` it waters on its own and tells you afterwards.
 - **Every opening passes the limits,** whoever asks for it. They are settings of the service, not rules that Olaf could misread.
 - **The device closes its own valve.** The length of a watering travels with the command: the device does not depend on a second command, or on the network, to close.
-- **The device has its own safety rule.** If you turn it on, a device that has not reached the computer for a number of hours waters a fixed dose when its soil is very dry, at most once a day.
+- **The device has its own safety rule.** A device that has not reached the computer for 24 hours waters a fixed dose when its soil is very dry, at most once a day, so that a failure of the computer or of the network does not leave the plants dry. The rule is on from the start; it can be changed or turned off ([section 8.6](#86-the-safety-rule-of-the-device)).
 
 The service runs independently of Olaf: it keeps collecting readings and running plans while Olaf is busy, stopped or restarting.
 
@@ -186,7 +186,7 @@ Scheduled activity "gairdener-evening" disabled.
 The service "gairdener" is off.
 ```
 
-While the service is off, the devices cannot connect, no reading is stored and no plan is run. A device keeps measuring and, if its safety rule is on, waters by it. The settings, the devices and all the data stay in place and are used again at the next `olaf service on gairdener`.
+While the service is off, the devices cannot connect, no reading is stored and no plan is run. A device keeps measuring and, after a day without the service, waters by its safety rule unless the rule was turned off ([section 8.6](#86-the-safety-rule-of-the-device)). The settings, the devices and all the data stay in place and are used again at the next `olaf service on gairdener`.
 
 ## 5. Setting up a device
 
@@ -298,6 +298,7 @@ Gairdener 1.0.0 - 1 device; the devices connect to port 1883 of 192.0.2.10
       Valve      closed; today 0 s in 0 waterings, 600 s left
       soil1      52.1 % (ok)
       soil2      34.2 % (dry)
+      Failsafe   on: after 24 hours without this computer, 45 s at most once a day when soil1 is below 30%
 ```
 
 The device is listed as `connected`, and its sensors appeared with its first reading. The valve reads `unknown` until the device has reported its state. A device that still reads `waiting for its device` has not paired: see [section 5.8](#58-if-the-page-of-the-device-reports-a-failure).
@@ -317,10 +318,11 @@ Label of soil1 saved.
 
 To find out which sensor is which, hold one in your hand, or dip it in a glass of water, and ask for a reading with `olaf gairdener measure balcony`: after a few seconds `olaf gairdener sensors balcony` shows which value moved. Everything else about sensors is in [section 6](#6-sensors).
 
-### 5.7 Write the garden notes, calibrate
+### 5.7 Write the garden notes, calibrate, check the safety rule
 
 - **The garden notes** tell Olaf what the sensors cannot: where the device stands, whether rain reaches its plants, how much water the valve gives, the dose you usually give. Fill them in now: [section 7](#7-the-garden-notes).
 - **Calibration** fixes what 0% and 100% mean for each moisture sensor. Do it once per sensor, before putting it in the soil: [section 6.4](#64-calibration).
+- **The safety rule of the device** is on from the start: after 24 hours without Olaf's computer, the device waters for 45 seconds, at most once a day, when its first moisture sensor reads below 30%. It relies on the calibration. Choose the sensor and the values that suit your plants, or turn the rule off: [section 8.6](#86-the-safety-rule-of-the-device).
 
 The device is ready. From the next review ([section 9](#9-the-two-daily-reviews)) Olaf includes it in its decisions.
 
@@ -691,7 +693,26 @@ On the valve alert Olaf's rules tell it to run `olaf gairdener close` at once an
 
 ### 8.6 The safety rule of the device
 
-A device can water on its own when it has not reached Olaf's computer for a long time, so that a failure of the computer or of the network does not leave the plants dry. The rule is off until you turn it on:
+A device waters on its own when it has not reached Olaf's computer for a long time, so that a failure of the computer or of the network does not leave the plants dry. The rule is part of the firmware and is **on from the first start**, with these values:
+
+| What | Default |
+|---|---|
+| Time without the computer before the rule applies | 24 hours |
+| Sensor the device looks at | its first moisture sensor (`soil1`) |
+| It waters when the moisture is below | 30% |
+| Dose | 45 seconds |
+| Doses | at most one every 24 hours |
+| Battery, when it is measured, at least | 3300 mV |
+
+The device reports its rule to the service at every connection, and `olaf gairdener status` shows it under the device:
+
+```text
+      Failsafe   on: after 24 hours without this computer, 45 s at most once a day when soil1 is below 30%
+```
+
+> **Warning:** the rule decides on the percentage of the sensor, and the percentage means something only after the sensor has been calibrated ([section 6.4](#64-calibration)). Calibrate the moisture sensors before the device is left alone, or turn the rule off until you have. A watering by this rule is not asked to the service: the limits of [section 8.2](#82-the-limits) do not apply to it, only the dose set here and the longest opening the firmware allows.
+
+**To change the rule:**
 
 ```bash
 olaf gairdener device failsafe balcony on soil2 25 30 --after 12
@@ -701,7 +722,19 @@ olaf gairdener device failsafe balcony on soil2 25 30 --after 12
 The device "balcony" confirmed: after 12 hours without this computer, it waters for 30 seconds, at most once a day, when soil2 is below 25%.
 ```
 
-The four values are the sensor to watch, the moisture below which to water, the dose in seconds, and with `--after` the hours without contact (24 when omitted). `--battery <millivolts>` sets the battery voltage below which the device does not water (3300 when omitted). The dose cannot exceed `MAX_DOSE_SECONDS`. `olaf gairdener device failsafe balcony off` turns the rule off and prints `The device "balcony" confirmed: it never waters on its own.`
+The four values are the sensor to watch, the moisture below which to water, the dose in seconds, and with `--after` the hours without contact (the value in use when omitted). `--battery <millivolts>` sets the battery voltage below which the device does not water. The dose cannot exceed `MAX_DOSE_SECONDS`.
+
+**To turn the rule off:**
+
+```bash
+olaf gairdener device failsafe balcony off
+```
+
+```text
+The device "balcony" confirmed: it never waters on its own.
+```
+
+The device must be connected for both commands, and it keeps what it was told also after a restart. A board that takes the place of another ([section 5.9](#59-set-a-device-up-again)) starts with the default rule again: check the `Failsafe` row after pairing it.
 
 When the device reaches the computer again, it reports how many times it watered, and Olaf is told ([section 10](#10-events)).
 
@@ -754,7 +787,7 @@ The service has a page in the web dashboard: the state of the garden, the charts
 
 **To open it:** in the dashboard, select **Services**, then **Open** on the card of Gairdener. The address is the one of the dashboard followed by `/services/gairdener/`, for example `http://127.0.0.1:8484/services/gairdener/`.
 
-![The Gairdener page of the web dashboard: a device with its soil moisture sensors, its battery and its valve](images/gairdener-page.png)
+![The Garden section of the Gairdener page: the summary and the cards of two devices, each with battery, valve, watering of today, moisture charts, other readings and plan](images/gairdener-page.png)
 
 - The page requires the sign-in of the dashboard, and whoever is signed in can use every button on it.
 - It updates by itself. The label at the top right reads **Running**, and the line at the bottom gives the time of the last update, on the clock of Olaf's computer. The button **Dashboard** leads back to the dashboard.
@@ -783,13 +816,19 @@ Below, one card for each device, with its label, its state (**Connected**, **Not
 
 A device that has not paired yet shows, in place of all this, the buttons **Show the steps** and **New code**.
 
+![The window of the Water button for the device "Balcony herbs": 30 seconds, a reason, and the hint with the limits that apply](images/gairdener-water.png)
+
 ### 11.2 Journal
 
 What happened, newest first: waterings, refusals, alerts, plans, changes to the devices, and the notes written by you or by Olaf. **Add a note** writes a line of your own, about one device or about **The whole garden**. The list starts with the most recent entries; **Show the last 7 days** extends it.
 
+![The Journal section of the Gairdener page: the field to add a note and the entries of the last day, with plans, notes, an alert, a refusal and waterings](images/gairdener-journal.png)
+
 ### 11.3 Devices
 
-The first line gives the port and the address the devices connect to. Each device is a row with its label, its name, its state, and its firmware, model and hardware number.
+![The Devices section of the Gairdener page: two connected devices with their facts, their Failsafe rule and their buttons, and a device waiting for its hardware](images/gairdener-devices.png)
+
+The first line gives the port and the address the devices connect to. Each device is a row with its label, its name, its state, its firmware, model and hardware number, and its safety rule as the device reported it: `Failsafe on: …` with its values, or `Failsafe off: the device never waters on its own.`
 
 | Button | Action |
 |---|---|
@@ -802,6 +841,18 @@ The first line gives the port and the address the devices connect to. Each devic
 | **Remove** | Removes the device, after a confirmation ([section 5.11](#511-remove-a-device)). |
 
 In the first step of **Add a device**, the link **I set devices up with a file** adds the device as `olaf gairdener device add --manual` does, and shows its password once ([section 5.12](#512-without-the-setup-page-the-settings-file)).
+
+The second step of **Add a device**, with the pairing code and the steps to do on the device:
+
+![The "Add a device" window at step 2 of 4: the pairing code, the time it stays valid, the three steps to do on the device and the address to type if the device does not find the computer](images/gairdener-add-device.png)
+
+The last step, after the device has paired, connected and sent its first reading:
+
+![The "Add a device" window at step 4 of 4: the sensors of the new device with their first values, and the fields that say what each moisture sensor measures](images/gairdener-add-device-connected.png)
+
+The **Settings** window of a device:
+
+![The Settings window of the device "Balcony herbs": the seconds between two readings, the calibration of a moisture sensor with its raw value, and the failsafe with its values](images/gairdener-settings.png)
 
 ### 11.4 Garden notes
 
@@ -1031,6 +1082,8 @@ Read this together with the section on services of [Security](security.md).
 **What a device can do.** Each device has its own password, generated by the service and stored there only as a fingerprint. A connected device can publish only under its own name and receive only its own commands: it cannot read or imitate another device. Five wrong passwords or codes from one address block that address for ten minutes. A connection that sends oversized or malformed data is closed.
 
 **What a compromised or faulty device can cause.** False readings. A device that reports dry soil can lead Olaf to water; a device that reports a low battery or stays silent produces alerts. The damage is bounded by the limits of [section 8.2](#82-the-limits), which the readings cannot change, and with `AUTONOMY=ask` by your confirmation. A device cannot put text of its own into Olaf's session: the events are fixed sentences that contain only numbers and the labels you chose, and labels cannot contain quotes or square brackets.
+
+**The safety rule of the device.** After a day without Olaf's computer a device waters on its own, when its soil is dry ([section 8.6](#86-the-safety-rule-of-the-device)). The service does not take part in that decision, and its limits do not apply: a computer that stays off, or a network that keeps the device away, results in at most the one dose a day set in the rule. A sensor that reads dry by mistake has the same effect. Keep the dose small, calibrate the sensors, or turn the rule off.
 
 **The setup of a device.**
 

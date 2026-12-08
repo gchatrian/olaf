@@ -18,7 +18,7 @@ Related guides:
 
 | Part | What it does |
 |------|--------------|
-| Power chain | A solar panel charges one Li-Ion cell through an MPPT charger. The charger board supplies the rest of the circuit. |
+| Power chain | A solar panel charges one Li-Ion cell through an MPPT charger. The cell supplies the rest of the circuit. |
 | Valve driver | A boost converter raises the supply to 9 V and charges a capacitor; an H-bridge sends one short pulse to the valve, in one direction to open and in the other to close. A transistor switch powers the converter only while a pulse is prepared. |
 | Soil sensors | Two capacitive probes, read by two analog inputs of the Pico. |
 | Energy monitor | An ADS1115 converter reads the battery and panel voltages through two resistor dividers. Optional. |
@@ -55,7 +55,6 @@ is obeyed at once.
 | Female pin header 1×20, 2.54 mm | 2 | Socket of the Pico. |
 | Screw terminal KF301-3P, 5.08 mm | 2 | One per soil sensor. |
 | Three-conductor cable, 22 to 24 AWG | as needed | From the board to the sensors in the garden. |
-| Schottky diode, 1N5817 or similar | 1 | Optional: see the note on USB in the [safety notes](#safety-notes). |
 | Adhesive-lined heat-shrink tube, hook-up wire, M3 standoffs | | |
 | Weatherproof box | 1 | |
 
@@ -65,11 +64,12 @@ is obeyed at once.
 
 The panel is connected to the input of the charger board, the cell to its
 battery terminals. The charger follows the maximum power point of the panel and
-charges the cell. The rest of the circuit is supplied from the charger board:
-this guide calls that supply the 3.5 V rail. It sits at about 3.5 V while the
-cell is above 3.5 V and follows the cell below that.
+charges the cell. The rest of the circuit is supplied from the battery: from
+the battery terminals of the charger board, which are joined to the cell. This
+guide calls that supply the battery rail. It carries the voltage of the cell,
+3.0 to 4.2 V; there is no regulated supply between the cell and the circuit.
 
-The 3.5 V rail feeds two things:
+The battery rail feeds two things:
 
 - the Pico, through its VSYS pin (pin 39). The regulator on the Pico turns
   VSYS into the 3V3 output (pin 36), which powers the soil sensors and the
@@ -80,18 +80,19 @@ The 3.5 V rail feeds two things:
 
 The photo shows a CN3791 charger board: two connectors marked SOLAR IN on the
 left for the panel, two connectors marked BAT on the right, and a row of solder
-points marked VIN, GND, GND, BAT. Boards from other makers are arranged
-differently: follow the markings and the data sheet of the board in hand, also
-for the point the 3.5 V rail is taken from, and check the polarity of every
+points marked VIN, GND, GND, BAT. The battery rail is taken from the BAT
+points of the board, which carry the voltage of the cell; its ground from a GND
+point. Boards from other makers are arranged differently: follow the markings
+and the data sheet of the board in hand, and check the polarity of every
 connector with a multimeter before plugging the cell in.
 
 ## Valve driver
 
 ![Valve driver](images/gairdener-valve.png)
 
-From the 3.5 V rail to the valve:
+From the battery rail to the valve:
 
-1. **High-side switch.** An S8550 (PNP) sits between the 3.5 V rail and the
+1. **High-side switch.** An S8550 (PNP) sits between the battery rail and the
    input of the boost converter; an S8050 (NPN), driven by GP15, turns it on.
    GP15 low: the converter has no supply and the whole 9 V branch draws no
    current. The drawing shows the switch as one block. A usual way to build it:
@@ -100,7 +101,7 @@ From the 3.5 V rail to the valve:
    - emitter of the S8050 to ground; its collector to the base of the S8550
      through 1 kΩ;
    - 10 kΩ between the emitter and the base of the S8550;
-   - emitter of the S8550 to the 3.5 V rail; its collector to the positive
+   - emitter of the S8550 to the battery rail; its collector to the positive
      input of the XL6009.
 2. **Boost converter.** The XL6009 module raises the supply to 9 V. Set its
    output with the trimmer before anything is connected to it: power the
@@ -194,7 +195,7 @@ resistors that halves it:
 
 | Input of the ADS1115 | Reads | Taken from |
 |----------------------|-------|------------|
-| A0 | half of the battery voltage | the positive terminal of the cell |
+| A0 | half of the battery voltage | the positive terminal of the cell (the battery rail) |
 | A1 | half of the panel voltage | the positive wire of the panel, before the charger |
 
 | Pin of the ADS1115 | Goes to |
@@ -209,8 +210,8 @@ The two I²C lines need pull-up resistors to 3V3, 4.7 kΩ to 10 kΩ each. Most
 ADS1115 modules carry them; with a bare chip, add them.
 
 The firmware uses the range of ±4.096 V, where one step is 0.125 mV, and
-doubles the result to undo the divider. The battery voltage cannot be read on
-VSYS of the Pico, which is why it has its own divider on the cell.
+doubles the result to undo the divider. The battery voltage is measured by the
+ADS1115 through its divider on the cell.
 
 The energy monitor is optional. Without it, set `ENERGY_MONITOR = False` in
 `settings.py`; the device then sends no voltages, and the checks that depend
@@ -249,7 +250,7 @@ These are the defaults of the firmware. Every assignment can be changed in
 
 | Pico pin | Name | Connected to |
 |---------:|------|--------------|
-| 39 | VSYS | 3.5 V rail |
+| 39 | VSYS | battery rail |
 | 38 | GND | common ground |
 | 36 | 3V3 OUT | VCC of the soil sensors, VDD of the ADS1115 |
 | 20 | GP15 | transistor switch of the boost converter (high = on) |
@@ -270,8 +271,12 @@ These are the defaults of the firmware. Every assignment can be changed in
   it. Install the valve where water that runs for hours does no damage, or put
   a mechanical limit before it (a tap timer, a flow limiter, a tank instead of
   the mains).
-- Before the device is left alone, open and close the valve from the bench
-  menu with water under pressure and watch it.
+- Before the device is left alone, open and close the valve with water under
+  pressure and watch it, and calibrate the soil sensors. A device that cannot
+  reach the service for a day waters on its own, and it decides on the
+  moisture percentage, which is only as good as the calibration; the
+  [firmware guide](gairdener-firmware.md#failsafe-watering-without-the-service)
+  describes that rule and how to change it or turn it off.
 - Mount the electronics in a weatherproof box, above the ground, with the
   cables entering from below so that water runs off them and not into the box.
 
@@ -282,14 +287,13 @@ These are the defaults of the firmware. Every assignment can be changed in
   last.
 - Never short the cell and never charge it below 0 °C. Keep the box out of
   direct sun where possible: a closed box in the sun gets hot.
-- **USB and the cell together.** The Pico connects its USB supply to VSYS
-  through a diode. A USB cable plugged in while the Pico sits on the carrier
-  board therefore feeds the USB voltage back into the 3.5 V rail and the
-  charger board. To use the USB console with the cell connected, fit a
-  Schottky diode (1N5817 or similar) between the 3.5 V rail and VSYS, anode on
-  the rail and cathode on VSYS, as the datasheet of the Pico describes for a
-  board with a second supply. Without that diode, take the Pico out of its
-  socket before a USB cable is plugged in.
+- **Never USB and the cell together.** A USB cable must never be plugged into
+  the Pico while it sits on the carrier board with the cell connected. The
+  Pico passes the USB voltage on to its VSYS pin, and from there it reaches
+  the battery rail and the cell. Before a USB cable is plugged in, take the
+  Pico out of its socket, or disconnect the cell. The
+  [firmware guide](gairdener-firmware.md#usb-and-the-cell) says, for every
+  step that uses USB, where the Pico is and what is disconnected.
 
 **Electricity**
 

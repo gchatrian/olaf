@@ -1,6 +1,6 @@
 # Olaf
 
-Olaf turns [Claude Code](https://claude.com/claude-code) into an always-on **personal assistant** that lives on a computer at home and that you talk to from Telegram. It is also that computer's **system administrator**.
+Olaf turns [Claude Code](https://claude.com/claude-code) into an always-on **butler** for your home: a personal assistant, a system administrator and a handyman in one, living on a computer at home and at your orders on Telegram.
 
 ![Olaf at work: a request sent from Telegram, the confirmation asked before a critical operation, and the journal written on the host](docs/images/demo.gif)
 
@@ -8,9 +8,9 @@ It runs as a user-level service on Linux, macOS or Windows. You send it tasks in
 
 > **Warning:** Olaf executes real commands on the host and, in the default configuration, does so without asking for permission each time. Read [docs/security.md](docs/security.md) before leaving it unattended.
 
-## Not just a sysadmin: a personal assistant
+## A butler, not just a sysadmin
 
-Olaf has two jobs.
+A butler knows the house, remembers what was asked yesterday, gets on with the routine without being told twice, and asks before doing anything that cannot be undone. Olaf works the same way, in three roles.
 
 **System administrator.** It looks after the computer it runs on: "how much disk space is left?", "install this package", "update the system", "why is the network slow?". It installs, configures and fixes, and asks you before anything risky.
 
@@ -22,17 +22,31 @@ Olaf has two jobs.
 - **Your projects.** Run long jobs on the home computer and tell you when they are done.
 - **Reminders and routines.** Ask for something at a set time, once or regularly: a reminder on a given date, a report every morning. Everything pending is also written down in its journal, so it can remind you tomorrow of what you left open today.
 
-Anything you can describe in a sentence and that a computer with a browser can do is a candidate. You add a new skill by writing a rule in plain English in its `CLAUDE.md`.
+**Handyman of the house.** Through its services Olaf also looks after things outside the computer. The first one, [Gairdener](#gairdener-plants-watered-on-what-the-soil-says), waters the plants: a small device reads the soil and drives a valve, and Olaf decides when to water. A service is a folder of files, so the house can gain new ones over time: see [Where it is going](#where-it-is-going).
+
+Anything you can describe in a sentence and that a computer with a browser can do is a candidate. You add a new skill by writing a rule in plain English in its `CLAUDE.md`, and a new job that runs all the time by adding a service.
 
 ## Examples
 
-From what works right after installation, to the optional browser, to hardware.
+From a garden that Olaf waters by reading the soil, to the everyday care of the computer, to the optional browser.
 
-### 1. Looking after the computer
+### 1. Watering plants: sensors, weather and a valve
+
+The assistant meets the physical world. A small device in the garden, powered by a solar panel and a battery, measures the moisture of the soil and drives a valve on the irrigation line. Olaf reads its measurements, looks at the weather forecast and decides when to water.
+
+> **You:** How are the plants?
+>
+> **Olaf:** Basil 58%, tomatoes 61% after this morning's 30 seconds of water. Battery 3.96 V and charging. Rain is expected tomorrow night, so I do not plan to water tomorrow evening.
+
+![The Gairdener page of the web dashboard: the summary of the garden and the card of the device "Balcony herbs", with its battery, its valve, the buttons to water, the 7-day moisture charts of Basil and Tomatoes with their thresholds and watering marks, and a watering plan](docs/images/gairdener-garden.png)
+
+This is Gairdener, a service included with Olaf. It has a section of its own below: [Gairdener](#gairdener-plants-watered-on-what-the-soil-says).
+
+### 2. Looking after the computer
 
 The animation at the top shows the basic job. You ask how much disk space is left and get the answer. You ask to delete the backups older than 30 days: these are files Olaf did not create, so it stops, tells you what it is about to delete and waits for your OK. After the deletion it confirms and records everything in the day's journal.
 
-### 2. A report every morning, on a schedule
+### 3. A report every morning, on a schedule
 
 You want to find the state of the computer in the chat every morning, without asking. You tell Olaf once:
 
@@ -50,7 +64,7 @@ From then on the request reaches Olaf every day at 08:00, as if you had just sen
 
 Each activity is a small text file in Olaf's folder. You can also create, change, suspend and remove activities from a terminal with `olaf schedule` or, as in the picture, from the web dashboard. A scheduled request is carried out with nobody watching: critical operations still wait for your confirmation on Telegram. Details: [docs/scheduling.md](docs/scheduling.md).
 
-### 3. Website statistics, through the browser
+### 4. Website statistics, through the browser
 
 You run a small website and want to know how it is doing, without opening a laptop. Once, on Olaf's computer, you sign in to the site's analytics dashboard in Chrome. From then on, from your phone:
 
@@ -60,7 +74,7 @@ You run a small website and want to know how it is doing, without opening a lapt
 
 Olaf opens the dashboard in Chrome, reads the figures and replies in the chat.
 
-### 4. Managing an X account, through the browser
+### 5. Managing an X account, through the browser
 
 You are signed in to your X account in Chrome on Olaf's computer. From your phone you ask what is new; Olaf reads the notifications, drafts a reply without sending it, and posts it only after your OK.
 
@@ -70,19 +84,9 @@ In the same way you can ask Olaf to draft a post from a few notes, collect the q
 
 The same works for any website you use through a browser: checking an order, reading a report, filling in a form for you to review. Olaf never types your passwords: you do the logins yourself, and actions such as sending, buying or publishing still require your confirmation. Setup and rules: [docs/usage.md](docs/usage.md#10-browser-use-optional); risks: [docs/security.md](docs/security.md).
 
-### 5. Watering plants: sensors, weather and a valve
-
-Here the assistant meets the physical world. A small device in the garden, powered by a solar panel and a battery, measures the moisture of the soil and drives a valve on the irrigation line. Olaf reads its measurements, looks at the weather forecast and decides when to water.
-
-> **You:** How are the plants?
->
-> **Olaf:** Basil 58%, tomatoes 61% after this morning's 30 seconds of water. Battery 3.96 V and charging. Rain is expected tomorrow night, so I do not plan to water tomorrow evening.
-
-This is Gairdener, a service included with Olaf. It has a section of its own below: [Gairdener](#gairdener-plants-watered-on-what-the-soil-says).
-
 ## Where it is going
 
-Olaf is built to grow into the assistant of the whole house. Planned directions:
+Olaf is built to grow into the butler of the whole house: one assistant for the computer, for your accounts and for the things in the house. Planned directions:
 
 - **Home automation.** Lights, heating, plugs and sensors through Home Assistant or similar platforms: "turn off the heating, I'm back on Sunday".
 - **Cameras.** Watching home cameras with on-device AI and sending you a clip only when something happens.
@@ -154,9 +158,15 @@ An irrigation timer waters at fixed times, whether the soil needs it or not. Gai
 | **Olaf** | Reviews the plants every morning and every evening: it reads the sensors, the forecast and your notes about the garden, and decides. You choose whether it asks you before each watering or waters on its own within the limits. |
 | **Dashboard** | A page with the state of every device, the charts of its sensors, the buttons to water and to close the valve, the plans and the journal. It is optional: everything can also be done from a terminal and through Olaf. |
 
-![The Gairdener page of the web dashboard: a device with its soil moisture sensors, its battery and its valve](docs/images/gairdener-page.png)
+The page is made for a phone as much as for a desk:
+
+<p align="center"><img src="docs/images/gairdener-phone.png" width="300" alt="The Gairdener page on a phone-sized screen: the summary of the garden, then the device Balcony herbs with battery, valve, the buttons Water, Close valve and Read now, and the 7-day moisture chart of Basil"></p>
 
 Three things do not depend on Olaf's judgement. The limits (the longest single watering, the most seconds per day, the shortest time between two waterings, the lowest battery voltage) are checked by the service on every opening, whoever asks for it. The device closes its own valve when the seconds have passed, also if the network fails in the meantime. And the service never decides to water: it does so only when you, Olaf or a saved plan ask for it.
+
+One rule lives on the device, for the days when Olaf's computer or the network is down: after 24 hours without contact, the device waters a fixed dose by itself, at most once a day, when its soil is very dry. The rule is on from the start, and you can change its values or turn it off.
+
+![The Devices section of the Gairdener page: two connected devices with firmware, model, hardware number and their Failsafe rule, and a third device waiting for its hardware with a pairing code](docs/images/gairdener-devices.png)
 
 ### What you need to build a device
 
@@ -181,8 +191,11 @@ The full list of parts, the circuit and the wiring are in [docs/gairdener-hardwa
    olaf service on gairdener
    ```
 
-3. **Add the device.** Run `olaf gairdener device add balcony`, or ask Olaf on Telegram to add it: you get a pairing code. Power the device, join the Wi-Fi network it opens with your phone, and type on its page the name and the password of your Wi-Fi network and the code. The device finds Olaf's computer by itself and connects: no file to edit, no password to copy.
-4. **Tell Olaf about the garden:** what each sensor measures, whether rain reaches the plants, how much water the valve gives. Calibrate the moisture sensors once.
+3. **Add the device.** Run `olaf gairdener device add balcony`, press **Add a device** on the Gairdener page, or ask Olaf on Telegram to add it: you get a pairing code. Power the device, join the Wi-Fi network it opens with your phone, and type on its page the name and the password of your Wi-Fi network and the code. The device finds Olaf's computer by itself and connects: no file to edit, no password to copy.
+
+   ![The "Add a device" window of the Gairdener page at its second step: the pairing code, the time it stays valid and the three steps to do on the device](docs/images/gairdener-add-device.png)
+
+4. **Tell Olaf about the garden:** what each sensor measures, whether rain reaches the plants, how much water the valve gives. Calibrate the moisture sensors once: the percentages, and the device's own rule, rely on it.
 
 From then on Olaf reviews the plants every day at 06:00 and at 19:00, and the device appears in the dashboard.
 
@@ -197,6 +210,10 @@ With the default setting, Olaf proposes each watering and waits for your OK:
 > **Olaf:** Done: the valve was open for 30 seconds and is closed. Today's total is 30 of 600 seconds. I will look at the Tomatoes sensor again in half an hour.
 
 With the setting `AUTONOMY=auto` it waters on its own within the limits and tells you afterwards.
+
+Whoever decided, every watering, refusal, plan and alert is written in the journal of the service with its reason:
+
+![The Journal section of the Gairdener page: plans saved, notes of the daily checks, a device silent and back, a watering refused for the minimum interval, and waterings requested and done with their reasons](docs/images/gairdener-journal.png)
 
 > **Warning:** Gairdener opens a water valve with nobody watching. Set the limits so that the most it can water in a day is harmless, and make sure that a valve left open cannot cause damage. The devices connect over your local network without encryption: use the service on a network you trust. See [section 16 of the guide](docs/gairdener.md#16-security).
 

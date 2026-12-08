@@ -40,9 +40,30 @@ itself.
 11. [Protocol reference](#11-protocol-reference)
 12. [Problems and fixes](#12-problems-and-fixes)
 
+Before any step that uses a USB cable, read [USB and the cell](#usb-and-the-cell).
+
+## USB and the cell
+
+**A USB cable must never be plugged into the Pico while it sits on the carrier
+board with the cell connected.** The Pico passes the USB voltage on to its
+VSYS pin, and from there it reaches the battery rail and the cell.
+
+Every step of this guide that uses USB is done in one of two arrangements:
+
+| Arrangement | Where the Pico is | What is disconnected | Used for |
+|-------------|-------------------|----------------------|----------|
+| Pico alone | out of its socket, on the table | everything: only the USB cable is plugged into the Pico | installing MicroPython, copying files ([sections 1](#1-installing-micropython) and [2](#2-copying-the-firmware)) |
+| On the bench | in its socket on the carrier board | the cell and the panel | the bench menu, the calibration, reading the console ([sections 7](#7-the-bench-menu) and [8](#8-calibrating-the-soil-sensors)) |
+
+On the bench the order matters: disconnect the cell and the panel, then plug
+the USB cable in. Afterwards unplug the USB cable, then connect the cell and the
+panel again. With the cell disconnected, the USB supply reaches the battery rail
+through VSYS and powers the whole board, the valve driver included.
+
 ## 1. Installing MicroPython
 
-MicroPython is the system that runs the firmware. It is installed once.
+MicroPython is the system that runs the firmware. It is installed once, with
+the Pico alone: out of its socket, nothing connected to it but the USB cable.
 
 1. Download the MicroPython file for the Pico 2 W from
    <https://micropython.org/download/RPI_PICO2_W/>. Its name ends in `.uf2`.
@@ -64,10 +85,10 @@ power in keeps the firmware from starting.
 
 Four files go to the Pico: `main.py`, `net.py`, `setup_mode.py`, `ads1115.py`.
 One library is added: `umqtt.simple`, the MQTT client of MicroPython. Use
-either of the two tools below. The Pico is connected to the computer by USB.
-Do this before the Pico is put in its carrier board; for a Pico that already
-sits there, first read the note on USB in the safety notes of the
-[hardware guide](gairdener-hardware.md#safety-notes).
+either of the two tools below. The Pico is alone, as in section 1: out of its
+socket, connected to the computer by USB and to nothing else. A Pico that
+already sits on the carrier board is taken out first, or the cell is
+disconnected ([USB and the cell](#usb-and-the-cell)).
 
 ### With mpremote (command line)
 
@@ -101,7 +122,8 @@ Thonny is a free editor with support for the Pico (<https://thonny.org>).
    `setup_mode.py`, `ads1115.py` and, last, `main.py`.
 5. Disconnect the Pico.
 
-From now on the firmware starts by itself whenever the Pico is powered.
+From now on the firmware starts by itself whenever the Pico is powered. Unplug
+the USB cable before the Pico goes into its socket on the carrier board.
 
 ## 3. First start: the setup page
 
@@ -120,8 +142,8 @@ its name and its password from the service. No file is edited.
    `balcony` is the name of the device. The command prints a pairing code of
    the form `XXXX-XXXX`, valid for 15 minutes. The service guide,
    [gairdener.md](gairdener.md), describes this step.
-2. **Power the device.** Put the Pico in its carrier board and connect the
-   supply. The light blinks fast for 5 seconds, is steady for a few seconds
+2. **Power the device.** With the USB cable unplugged, put the Pico in its
+   socket on the carrier board, then connect the cell. The light blinks fast for 5 seconds, is steady for a few seconds
    while the device finishes closing its valve, then blinks fast again: the
    device is in setup mode.
 3. **Join the network of the device.** On a phone or a computer, open the list
@@ -146,6 +168,11 @@ its name and its password from the service. No file is edited.
    minutes.
 7. **Read the light.** A short flash every three seconds: the device is set up
    and connected. `olaf gairdener status` on the computer shows it.
+
+Before the device is left alone, calibrate its soil sensors
+([section 8](#8-calibrating-the-soil-sensors)): from the first start the
+device waters on its own when it cannot reach the service for a day
+([Failsafe](#failsafe-watering-without-the-service)).
 
 If the setup does not succeed, the network `Gairdener-XXXX` comes back and the
 light blinks fast again. Join the network and open the page: the reason is at
@@ -233,7 +260,10 @@ The device can be set up with a file instead of the page.
    `192.0.2.10` stands for the address of the computer, as printed by the
    command. With `BROKER = ""` the device asks the network where the computer
    is.
-3. Copy `settings.py` to the Pico, beside `main.py`, and restart the Pico.
+3. Copy `settings.py` to the Pico, beside `main.py`, in the same way as the
+   firmware files ([section 2](#2-copying-the-firmware): the Pico out of its
+   socket, or the cell disconnected). Unplug the USB cable, put the Pico back
+   and connect the cell: the device starts with the new setup.
 
 `settings.py` holds two passwords in clear: keep it out of any repository.
 
@@ -246,7 +276,8 @@ Which setup is used:
 | neither | not set up: setup mode |
 
 To move a paired device to `settings.py`, delete `config.json` from the Pico
-(`mpremote rm :config.json`); the calibration stored in it is deleted too.
+(`mpremote rm :config.json`, over USB as in section 2); the calibration stored
+in it is deleted too.
 
 ### Other values of settings.py
 
@@ -274,11 +305,18 @@ The bench menu is a list of commands on the USB console of the Pico. It is
 meant for the workbench: checking the wiring, firing the valve by hand,
 calibrating the sensors.
 
-To open the console, connect the Pico by USB and use the "Shell" panel of
-Thonny, or run `mpremote repl`. The firmware prints what it does, each line
-with the milliseconds since the start. Before a USB cable is plugged into a
-Pico that sits on its carrier board, read the note on USB in the safety notes
-of the [hardware guide](gairdener-hardware.md#safety-notes).
+The menu is used on the bench: the Pico sits in its socket on the carrier
+board, so that the valve driver and the sensors are connected to it, and **the
+cell is disconnected** ([USB and the cell](#usb-and-the-cell)). The board is
+then supplied by the USB cable.
+
+1. Disconnect the cell.
+2. Connect the Pico to the computer with the USB cable.
+3. Open the console: the "Shell" panel of Thonny, or `mpremote repl`. The
+   firmware prints what it does, each line with the milliseconds since the
+   start.
+4. When the work is done, leave the menu with `q`, unplug the USB cable, then
+   connect the cell again.
 
 To reach the menu:
 
@@ -313,7 +351,9 @@ A calibration records two values for one sensor: its reading in dry air and
 its reading in water. Calibrate each sensor once it has its final cable and
 its protective coating.
 
-1. Open the bench menu and type `k1` (or `k2` for the second sensor).
+1. Open the bench menu as described in [section 7](#7-the-bench-menu): the
+   Pico on the carrier board, the cell disconnected, the USB cable plugged
+   in. Type `k1` (or `k2` for the second sensor).
 2. Hold the sensor by its connector, the blade in the air, clean and dry, away
    from the hand and from the table. Press Enter. The dry value is shown.
 3. Put the blade in a glass of water, up to the line printed on the sensor.
@@ -324,8 +364,13 @@ its protective coating.
 Nothing is saved when the wet value is above the dry value, or when the two
 are closer than 3000: both point to a wiring fault, named on the console.
 
-The service can also send a calibration to the device; see
-[gairdener.md](gairdener.md).
+The service can also send a calibration to the device, without a USB cable;
+see [gairdener.md](gairdener.md).
+
+Calibrate both sensors before the device is left alone: the device waters on
+its own when it cannot reach the service
+([Failsafe](#failsafe-watering-without-the-service)), and it decides on the
+moisture percentage, which is only as good as the calibration.
 
 ## 9. What the device does on its own
 
@@ -372,43 +417,46 @@ The service can also send a calibration to the device; see
 
 ### Failsafe: watering without the service
 
-The device can water on its own when the service has been out of reach for a
-long time, so that the plants survive an outage of the computer or of the
-network. The guide of the service calls this the safety rule of the device.
+The device waters on its own when the service has been out of reach for a long
+time, so that the plants survive an outage of the computer or of the network.
+The guide of the service calls this the safety rule of the device.
 
-**The rule is off until it is turned on from the service**, with
+**The rule is on from the first start**, with these values:
+
+| Rule | Default |
+|------|---------|
+| The failsafe is on | yes |
+| Nothing was heard from the service (a login accepted, a message, an answered ping) for this long | 24 hours |
+| One sensor decides | the first soil sensor, `soil1` |
+| Its moisture is below | 30 % |
+| The dose is fixed | 45 seconds (`MAX_OPEN_S` when that is shorter) |
+| The battery, when it is measured, is at least | 3300 mV |
+| At most one dose per 24 hours | fixed |
+
+**The rule relies on the moisture percentage, and therefore on the
+calibration.** A sensor that was never calibrated uses typical values and can
+read dry in wet soil, or wet in dry soil. Calibrate the sensors
+([section 8](#8-calibrating-the-soil-sensors)) before the device is left alone.
+
+The rule is changed or turned off from the service:
 
 ```
+olaf gairdener device failsafe NAME off
 olaf gairdener device failsafe NAME on SENSOR PERCENT SECONDS
 ```
 
 or in the Settings window of the Gairdener page of the dashboard; see
-[gairdener.md](gairdener.md). Calibrate the soil sensors first
-([section 8](#8-calibrating-the-soil-sensors)): the rule opens the valve on
-the reading of one sensor, and the percentage of a sensor that was never
-calibrated says nothing about the soil. A device on which the rule was never
-turned on does not open its valve on its own.
+[gairdener.md](gairdener.md). The service sets every value of the table except
+the limit of one dose per day. The device keeps what was set in `config.json`
+and reports it at every connection, so that the service shows the rule the
+device really has. The command `i` of the bench menu shows it too.
 
-Once on, the rule is cautious on purpose:
-
-| Rule | Value when the service names none |
-|------|-----------------------------------|
-| Nothing was heard from the service (a login accepted, a message, an answered ping) for this long | 24 hours |
-| One sensor decides | `soil1` |
-| Its moisture is below | 30 % |
-| The dose is fixed | 45 seconds |
-| The battery, when it is measured, is at least | 3300 mV |
-| At most one dose per 24 hours | fixed |
-
-Once that time without the service has passed, the rules are evaluated once
-per hour. The valve is closed by the same deadline as every other opening. The
+Once the time without the service has passed, the rule is evaluated once per
+hour. The valve is closed by the same deadline as every other opening. The
 doses are counted and reported to the service in the next `hello`. A device
-that never reached the service since it was powered follows the same rules.
-The failsafe does not run in setup mode or in the bench menu.
-
-The service turns the rule on and off and sets every value of the table,
-except the limit of one dose per day. The command `i` of the bench menu shows
-whether the rule is on.
+that never reached the service since it was powered follows the same rule.
+The failsafe does not run in setup mode or in the bench menu, and a device
+without a soil sensor has none.
 
 ### Watchdog
 
@@ -438,7 +486,7 @@ power cut cannot leave half of it.
   "password": "...",
   "publish_s": 300,
   "soil": {"soil1": [50000, 20000], "soil2": [50000, 20000]},
-  "failsafe": {"enabled": false, "after_h": 24, "sensor": "soil1",
+  "failsafe": {"enabled": true, "after_h": 24, "sensor": "soil1",
                "below_pct": 30, "dose_s": 45, "min_vbat_mv": 3300}
 }
 ```
@@ -448,8 +496,8 @@ power cut cannot leave half of it.
   network.
 - `publish_s`: seconds between two sets of readings.
 - `soil`: for each sensor, the dry value and the wet value.
-- `failsafe`: the rules of the failsafe; `enabled` is `false` until the
-  service turns the rule on.
+- `failsafe`: the rule of the failsafe; `enabled` is `true` until the service
+  turns the rule off.
 
 A value that is missing or not valid is replaced by its default; the console
 names a value that is not valid. The file holds the Wi-Fi password and the
@@ -472,7 +520,7 @@ stands for the name of the device.
 
 | Direction | Topic | Payload |
 |-----------|-------|---------|
-| device to service | `D/status/hello` | After every connection, before anything else: `{"fw":"2.0.0","caps":["water","config"],"max_open_s":600,"failsafe_doses":0}` |
+| device to service | `D/status/hello` | After every connection, before anything else: `{"fw":"2.0.0","caps":["water","config"],"max_open_s":600,"failsafe_doses":0,"config":{...}}` |
 | device to service | `D/sensors/all` | The readings, a JSON object. |
 | device to service | `D/sensors/valve` | Every change of the valve: `{"valve_state":0}` or `{"valve_state":1}`, with `"by"`, and with `"id"` and `"seconds"` where they apply. |
 | device to service | `D/status/ack` | Answer to `water` and `config`: `{"id":"<command id>","ok":true}` or `{"id":"...","ok":false,"error":"busy"}` |
@@ -489,6 +537,23 @@ stands for the name of the device.
 | `caps` | What the device can do: `water` (timed watering), `config` (settings sent by the service). |
 | `max_open_s` | Longest opening the device allows (`MAX_OPEN_S`). The service refuses a longer dose. |
 | `failsafe_doses` | Doses given by the failsafe since the previous `hello`. |
+| `config` | The settings the device keeps, as in `control/config`, without `id`: `publish_s`, `soil` and `failsafe`. |
+
+The whole message:
+
+```json
+{"fw":"2.0.0","caps":["water","config"],"max_open_s":600,"failsafe_doses":0,
+ "config":{"publish_s":300,
+           "soil":{"soil1":[50000,20000],"soil2":[50000,20000]},
+           "failsafe":{"enabled":true,"after_h":24,"sensor":"soil1",
+                       "below_pct":30,"dose_s":45,"min_vbat_mv":3300}}}
+```
+
+What the device says replaces what the service knew: a replacement board, or a
+calibration made from the bench menu, shows in the service after the next
+connection. A device with no soil sensor sends `"soil":{}` and a failsafe with
+`"enabled":false` and `"sensor":""`. The `config` field is left out when the
+message would be longer than 3500 bytes.
 
 ### Readings
 
@@ -656,13 +721,13 @@ service treats the two kinds of device.
 
 | What is seen | Cause and fix |
 |--------------|---------------|
-| No network `Gairdener-XXXX` after power-on | The device is set up already (slow blink or short flashes): see [section 5](#5-setting-a-device-up-again). Or the firmware is not running (light off): open the USB console and read what it prints. |
+| No network `Gairdener-XXXX` after power-on | The device is set up already (slow blink or short flashes): see [section 5](#5-setting-a-device-up-again). Or the firmware is not running (light off): open the console on the bench ([section 7](#7-the-bench-menu): the cell disconnected first) and read what it prints. |
 | The phone does not open the page | Open `http://192.168.4.1` by hand. Turn mobile data off for the time of the setup, so that the phone does not look for the page on the internet. |
-| The light blinks slowly and never flashes | The device cannot join the Wi-Fi network or cannot reach the service. The console says which: `[wifi] no connection after 15 seconds`, `the computer did not answer`, or `[mqtt] connection failed`. |
+| The light blinks slowly and never flashes | The device cannot join the Wi-Fi network or cannot reach the service. The console ([section 7](#7-the-bench-menu)) says which: `[wifi] no connection after 15 seconds`, `the computer did not answer`, or `[mqtt] connection failed`. |
 | `[mqtt] connection failed`, followed by `MQTTException` and the number 4 or 5 | The service refuses the name or the password: the device was removed from the service, or was given a new pairing code or password since. Set it up again. After five refused logins the service ignores the address for 10 minutes. |
 | `the umqtt.simple library is not installed` | Install it ([section 2](#2-copying-the-firmware)). |
 | `settings.py cannot be loaded (...)` | The file has an error, named in the brackets. Correct it and copy it again. Until then the device does not work on its own. |
-| `MemoryError` when the firmware starts | The Pico has no room to translate `main.py`. Translate it on the computer with `mpy-cross`, the compiler of MicroPython (it is part of the MicroPython source; a ready-made build is on PyPI under the name `mpy-cross`, published by a third party). Copy `main.py` to `gairdener.py`, run `mpy-cross gairdener.py`, copy the resulting `gairdener.mpy` to the Pico, and put in the place of `main.py` a file of that name with two lines: `import gairdener` and `gairdener.start()`. The version of `mpy-cross` must match the MicroPython on the Pico. |
+| `MemoryError` when the firmware starts | The Pico has no room to translate `main.py`. Translate it on the computer with `mpy-cross`, the compiler of MicroPython (it is part of the MicroPython source; a ready-made build is on PyPI under the name `mpy-cross`, published by a third party). Copy `main.py` to `gairdener.py`, run `mpy-cross gairdener.py`, copy the resulting `gairdener.mpy` to the Pico (as in [section 2](#2-copying-the-firmware)), and put in the place of `main.py` a file of that name with two lines: `import gairdener` and `gairdener.start()`. The version of `mpy-cross` must match the MicroPython on the Pico. |
 | The valve does not move | In the bench menu, `s` and a multimeter show whether the three outputs change. Measure the output of the boost converter during the 10 seconds before a pulse (`o` or `c`): it must reach 9 V. Make the pulse longer with `+`; keep the value that works as `PULSE_MS` in `settings.py`. |
 | The valve opens on `c` and closes on `o` | Exchange the two wires of the valve. |
 | A soil sensor always shows 0 % or 100 % | Calibrate it. If the calibration is refused, check its three wires. |

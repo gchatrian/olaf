@@ -32,7 +32,7 @@ Firing sequence of the valve, the same for opening and closing:
 MQTT topics (D = name of the device):
   D/sensors/all           readings, every publish interval        sent
   D/sensors/valve         every change of the valve               sent
-  D/status/hello          after every connection                  sent
+  D/status/hello          after every connection, settings in use sent
   D/status/ack            answer to "water" and "config"          sent
   D/control/valve         "open" or "close"                       received
   D/control/water         {"id": "...", "seconds": N}             received
@@ -150,6 +150,7 @@ SOIL_DRY_DEFAULT = 50000            # typical raw value in dry air
 SOIL_WET_DEFAULT = 20000            # typical raw value in water
 CALIBRATION_MIN_RANGE = 3000        # smallest dry-wet distance a calibration may save
 
+HELLO_MAX = 3500                    # bytes; the broker takes packets of up to 4 KB
 CONFIG_FILE = "config.json"
 CONFIG_TMP = "config.tmp"
 
@@ -332,9 +333,9 @@ def default_config():
         "publish_s": 300,
         "soil": soil,
         "failsafe": {
-            # Off until the service turns it on: a rule nobody chose, on sensors
-            # that may not be calibrated yet, must not open the valve.
-            "enabled": False,
+            # On from the first start, when there is a soil sensor to decide.
+            # The service changes the rule or turns it off (command "config").
+            "enabled": len(SOIL_NAMES) > 0,
             "after_h": 24,
             "sensor": SOIL_NAMES[0] if SOIL_NAMES else "",
             "below_pct": 30,
@@ -902,6 +903,23 @@ def schedule_retry():
         (_retry_at - now + 500) // 1000, offline_s()))
 
 
+def hello_text(doses):
+    """
+    The "hello" of this connection. It carries the settings in use, in the
+    shape of the "config" command, so that the service shows the rule the
+    device really has. They are left out if the message would be too long.
+    """
+    hello = {"fw": FW_VERSION, "caps": CAPABILITIES, "max_open_s": MAX_OPEN_S,
+             "failsafe_doses": doses,
+             "config": {"publish_s": _config["publish_s"], "soil": _config["soil"],
+                        "failsafe": _config["failsafe"]}}
+    text = json.dumps(hello)
+    if len(text) > HELLO_MAX:
+        del hello["config"]
+        text = json.dumps(hello)
+    return text
+
+
 def drop_link(reason):
     """Ends the current session. The main loop opens a new one."""
     global _client, _retry_at, _retry_count, _not_found
@@ -1003,11 +1021,9 @@ def connect():
     ok = client is not None
     if ok:
         doses = _failsafe_doses
-        hello = {"fw": FW_VERSION, "caps": CAPABILITIES, "max_open_s": MAX_OPEN_S,
-                 "failsafe_doses": doses}
         ok = _net.mqtt_subscribe(client, TOPIC_CONTROL, on_message)
         feed()
-        ok = ok and _net.mqtt_publish(client, TOPIC_HELLO, json.dumps(hello))
+        ok = ok and _net.mqtt_publish(client, TOPIC_HELLO, hello_text(doses))
         if ok and _pending_event is not None:
             ok = _net.mqtt_publish(client, TOPIC_VALVE, _pending_event)
         if not ok:
@@ -1170,12 +1186,13 @@ def handle(topic, payload):
 # ----------------------------------------------------------------------
 # Failsafe: watering without the server
 # ----------------------------------------------------------------------
-# The rule is off until the service turns it on (command "config"). Once on:
-# when the server has been out of reach for a long time, the device waters on
-# its own so that the plants survive the outage. It is deliberately cautious:
-# one sensor decides, the dose is short and fixed, there is at most one dose
-# per day, never on a low battery, and the valve is closed by the same
-# deadline that ends every other opening.
+# When the server has been out of reach for a long time, the device waters on
+# its own so that the plants survive the outage. The rule is on from the first
+# start; the service changes it or turns it off (command "config"). It is
+# deliberately cautious: one sensor decides, the dose is short and fixed, there
+# is at most one dose per day, never on a low battery, and the valve is closed
+# by the same deadline that ends every other opening. It relies on the moisture
+# percentage, and therefore on the calibration of that sensor.
 _failsafe_doses = 0         # doses given since the last "hello"
 _failsafe_last = None       # now_ms() of the last dose
 _failsafe_checked = None    # now_ms() of the last evaluation
@@ -1303,9 +1320,9 @@ def _step():
 def run():
     """
     Works without end: keeps the connection, sends the readings, obeys the
-    commands, closes the valve at its deadline and, when the failsafe was turned
-    on, waters on its own after a long time without the server. Ctrl-C on the
-    USB console stops it.
+    commands, closes the valve at its deadline and, unless the failsafe was
+    turned off, waters on its own after a long time without the server. Ctrl-C
+    on the USB console stops it.
     """
     global _retry_at, _retry_count
     log("Gairdener device \"{}\", firmware {}, set up from {}".format(
@@ -1466,7 +1483,7 @@ def show_info():
             "battery at least {} mV".format(
                 f["after_h"], f["sensor"], f["below_pct"], f["dose_s"], f["min_vbat_mv"]))
     else:
-        log("failsafe: off (it is turned on from the service)")
+        log("failsafe: off")
 
 
 def _sensor_number(text):

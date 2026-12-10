@@ -767,6 +767,8 @@ cd "$HOME\olaf"
 
 ### 7.2 Install the Telegram plugin
 
+> **Warning: use Olaf's folder, not the downloaded one.** There are two folders: the one downloaded with `git clone` (`olaf-src`, or wherever you cloned the repository, possibly under the name `olaf`) and Olaf's working folder, `C:\Users\<user>\olaf`, created by the installer. The plugin must be installed in the working folder. Installed in the downloaded folder, it reports success but Olaf does not load it, and the bot never replies. Check the prompt before running the command, and afterwards check that `olaf status` reports `Telegram plugin: enabled in this folder`.
+
 **In PowerShell**
 
 ```powershell

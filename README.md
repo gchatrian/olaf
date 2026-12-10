@@ -63,6 +63,8 @@ claude plugin install telegram@claude-plugins-official --scope project
 claude
 ```
 
+Careful: run these commands in Olaf's working folder, `~/olaf` (on Windows `C:\Users\<user>\olaf`), which the installer created. It is not the folder you downloaded with `git clone`. If the plugin is installed in the wrong folder, the command still reports success but the bot never replies: `olaf status` must show `Telegram plugin: enabled in this folder`.
+
 Inside Claude Code, answer **Yes, I trust this folder**, type `/telegram:configure <token>`, then `/exit`.
 
 **5. Start Olaf and pair your account**

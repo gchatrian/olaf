@@ -1,5 +1,7 @@
 # Olaf
 
+### Claude Code that gets things done, around the clock.
+
 **A lightweight, always-on home assistant built entirely on Claude Code: no extra runtime, a few files you can read, your existing Claude subscription.**
 
 Olaf turns [Claude Code](https://claude.com/claude-code) into an always-on **butler** for your home: a personal assistant, a system administrator and a handyman in one, living on a computer at home and at your orders on Telegram.

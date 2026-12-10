@@ -90,6 +90,9 @@ while true; do
         arguments+=(--chrome)
     fi
     arguments+=(--channels "plugin:$TELEGRAM_PLUGIN")
+    if remote_control_enabled; then
+        arguments+=(--remote-control "$(remote_control_name)")
+    fi
 
     write_log "$LOG_FILE" "loop: starting $CLAUDE_COMMAND ${arguments[*]}"
     start=$(date +%s)

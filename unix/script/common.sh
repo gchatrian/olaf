@@ -167,7 +167,7 @@ valid_port() {
     [ "${#1}" -le 5 ] && [ $((10#$1)) -ge 1024 ] && [ $((10#$1)) -le 65535 ]
 }
 
-# load_conf : reads olaf.conf and sets MODEL, EFFORT, PERMISSIONS, BROWSER,
+# load_conf : reads olaf.conf and sets MODEL, EFFORT, PERMISSIONS, BROWSER, REMOTE_CONTROL,
 # MEMORY_DAYS, NIGHT_TIME, ID, CLAUDE_COMMAND, DASHBOARD_ADDRESS, DASHBOARD_PORT.
 # Returns 1 if olaf.conf is missing or the ID is not valid.
 load_conf() {
@@ -189,6 +189,7 @@ load_conf() {
     fi
     PERMISSIONS=$(conf_value PERMISSIONS bypassPermissions)
     BROWSER=$(conf_value BROWSER no)
+    REMOTE_CONTROL=$(conf_value REMOTE_CONTROL no)
     MEMORY_DAYS=$(conf_value MEMORY_DAYS 7)
     NIGHT_TIME=$(conf_value NIGHT_TIME 03:45)
     ID=$(conf_value ID olaf)
@@ -226,6 +227,21 @@ browser_enabled() {
         yes|Yes|YES) return 0 ;;
     esac
     return 1
+}
+
+# remote_control_enabled : true if REMOTE_CONTROL is "yes".
+remote_control_enabled() {
+    case "$REMOTE_CONTROL" in
+        yes|Yes|YES) return 0 ;;
+    esac
+    return 1
+}
+
+# remote_control_name : name of the session in Remote Control, "<ID>-<host name>".
+remote_control_name() {
+    local host
+    host=$(hostname -s 2>/dev/null || hostname)
+    printf '%s-%s\n' "$ID" "$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
 }
 
 # --- Helpers -----------------------------------------------------------------

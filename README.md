@@ -152,6 +152,16 @@ In the same way you can ask Olaf to draft a post from a few notes, collect the q
 
 The same works for any website you use through a browser: checking an order, reading a report, filling in a form for you to review. Olaf never types your passwords: you do the logins yourself, and actions such as sending, buying or publishing still require your confirmation. Setup and rules: [docs/usage.md](docs/usage.md#10-browser-use-optional); risks: [docs/security.md](docs/security.md).
 
+### 6. Two Olafs that talk to each other
+
+You run Olaf on two computers: a Raspberry Pi that is always on and your Windows PC. With `REMOTE_CONTROL=yes` in both `olaf.conf` files, the two sessions, signed in to the same Claude account, can see each other and exchange messages. No extra network setup is needed: the messages travel through your Claude account.
+
+> **You** (to the Olaf on the Pi): Ask the PC how much disk space it has left.
+>
+> **Olaf:** The Olaf on the PC answered: drive C: has 212 GB free out of 931 GB.
+
+Each Olaf works only on its own computer and keeps its own rules: a message from the other Olaf is treated as a request from a colleague, not as your approval, so critical operations still need your OK on Telegram. Setup: [docs/usage.md](docs/usage.md#7-configuration-reference).
+
 ## Where it is going
 
 Olaf is built to grow into the butler of the whole house: one assistant for the computer, for your accounts and for the things in the house. Planned directions:

@@ -102,6 +102,7 @@ None of these is mandatory. Each is a setting that you decide.
 | **Administrator privileges** | No: Olaf touches only what belongs to your user. | Yes: it can change the whole system. |
 | **`PERMISSIONS`** | `auto`: an automatic check evaluates the actions. | `bypassPermissions` (default): no technical check. |
 | **`BROWSER`** | `no` (default). | `yes`: Olaf browses and uses your website logins. |
+| **`REMOTE_CONTROL`** | `no` (default). | `yes`: the session can be reached from your Claude account (claude.ai, the Claude app, other Olaf installations). |
 | **Web dashboard** | Off (default), or on and reachable from Olaf's computer only. | On and reachable from a network: a second way in, protected by a password (section 9). |
 | **Services** | Off (default). | On: one more program that runs unattended as your user and reports to Olaf; for a service that works with devices, also a port open on the network (section 11). |
 

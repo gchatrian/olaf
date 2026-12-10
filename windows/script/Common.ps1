@@ -30,6 +30,7 @@ $script:OlafDefaults = [ordered]@{
     EFFORT         = 'medium'
     PERMISSIONS    = 'bypassPermissions'
     BROWSER        = 'no'
+    REMOTE_CONTROL = 'no'
     MEMORY_DAYS    = '7'
     NIGHT_TIME     = '03:45'
     ID             = 'olaf'
@@ -227,6 +228,10 @@ function Get-OlafSessionArguments {
     }
     if ($Conf['BROWSER'] -eq 'yes') { $a += '--chrome' }
     $a += @('--channels', "plugin:$script:OlafPlugin")
+    if ($Conf['REMOTE_CONTROL'] -eq 'yes') {
+        # Session name in Remote Control: "<ID>-<computer name>".
+        $a += @('--remote-control', ($Conf['ID'] + '-' + $env:COMPUTERNAME.ToLower()))
+    }
     return $a
 }
 

@@ -8,6 +8,72 @@ It runs as a user-level service on Linux, macOS or Windows. You send it tasks in
 
 > **Warning:** Olaf executes real commands on the host and, in the default configuration, does so without asking for permission each time. Read [docs/security.md](docs/security.md) before leaving it unattended.
 
+## Quick start
+
+Five steps. The Olaf installer needs no administrator rights. The full guides ([Linux](docs/install-linux.md), [macOS](docs/install-macos.md), [Windows](docs/install-windows.md)) explain every step and what to do if something fails.
+
+**1. Install the prerequisites and sign in to Claude Code**
+
+Windows (PowerShell):
+
+```powershell
+winget install --id Git.Git -e
+powershell -c "irm bun.sh/install.ps1|iex"
+irm https://claude.ai/install.ps1 | iex
+```
+
+Linux (Debian, Raspberry Pi OS):
+
+```bash
+sudo apt install -y tmux git curl unzip
+curl -fsSL https://bun.sh/install | bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+macOS: install [Homebrew](https://brew.sh), then `brew install tmux` and the two `curl` lines above.
+
+Close and reopen the terminal, run `claude`, sign in, then type `/exit`.
+
+**2. Create a Telegram bot**
+
+In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name and a username ending in `bot`. Keep the token it gives you private: it is the bot's password. Send `/setjoingroups` and choose **Disable**. Use a new bot for each computer: two Olaf installations cannot share one.
+
+**3. Install Olaf**
+
+```bash
+git clone https://github.com/gchatrian/olaf ~/olaf-src
+cd ~/olaf-src
+./install.sh
+```
+
+On Windows (PowerShell):
+
+```powershell
+git clone https://github.com/gchatrian/olaf "$HOME\olaf-src"
+cd "$HOME\olaf-src"
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+**4. Connect the bot**
+
+```bash
+olaf stop
+cd ~/olaf
+claude plugin install telegram@claude-plugins-official --scope project
+claude
+```
+
+Inside Claude Code, answer **Yes, I trust this folder**, type `/telegram:configure <token>`, then `/exit`.
+
+**5. Start Olaf and pair your account**
+
+```bash
+olaf start
+olaf show
+```
+
+Send any message to your bot from your phone: it replies with a pairing code. In Olaf's window type `/telegram:access pair <code>`, then `/telegram:access policy allowlist` so that only you can reach it. Olaf is ready: write to it on Telegram.
+
 ## A butler, not just a sysadmin
 
 A butler knows the house, remembers what was asked yesterday, gets on with the routine without being told twice, and asks before doing anything that cannot be undone. Olaf works the same way, in three roles.
@@ -244,7 +310,7 @@ Follow the guide for the host operating system. Each guide covers the full path 
 In short, on Linux and macOS:
 
 ```bash
-git clone <repository-url> ~/olaf-src
+git clone https://github.com/gchatrian/olaf ~/olaf-src
 cd ~/olaf-src
 ./install.sh
 ```
@@ -252,12 +318,10 @@ cd ~/olaf-src
 On Windows, from PowerShell:
 
 ```powershell
-git clone <repository-url> "$HOME\olaf-src"
+git clone https://github.com/gchatrian/olaf "$HOME\olaf-src"
 cd "$HOME\olaf-src"
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
-
-`<repository-url>` is the URL shown by the **Code** button on the repository page.
 
 The installer creates Olaf's working folder (`~/olaf` by default) and registers the session and the nightly job for the current user. The scheduler, the web dashboard and the services are installed with them; the dashboard and each service stay off until you turn them on. It does not require administrator privileges. Connecting the Telegram bot and pairing your account are covered in the guides.
 

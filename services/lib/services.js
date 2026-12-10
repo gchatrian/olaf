@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { Readable } = require('node:stream');
 
 const WINDOWS = process.platform === 'win32';
 
@@ -728,6 +729,44 @@ function open(id, method, requestPath, body, headers, timeoutMs) {
     });
 }
 
+// fileAnswer(file, type, request) : what the handler of an API returns to send a
+// file with that content type: the whole file or, when the request asks for a part
+// of it (request.range, as a browser does to play a video), that part. Throws
+// ServiceError 404 when the file is not there.
+function fileAnswer(file, type, request) {
+    let size;
+    try {
+        const stat = fs.statSync(file);
+        if (!stat.isFile()) throw new Error('not a file');
+        size = stat.size;
+    } catch (e) {
+        throw new ServiceError(404, 'Not found.');
+    }
+    const asked = request && typeof request.range === 'string' ? request.range.trim() : '';
+    const match = /^bytes=([0-9]{0,15})-([0-9]{0,15})$/.exec(asked);
+    if (!match || (match[1] === '' && match[2] === '') || size === 0) {
+        return { stream: fs.createReadStream(file), type, length: size, ranges: true };
+    }
+    let first;
+    let last;
+    if (match[1] === '') {
+        // "bytes=-N": the last N bytes.
+        first = Math.max(0, size - Number(match[2]));
+        last = size - 1;
+    } else {
+        first = Number(match[1]);
+        last = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1);
+    }
+    if (first > last || first >= size) {
+        // Nothing of the file is in the part asked for: an answer without a body.
+        return { status: 416, stream: Readable.from([]), type, length: 0, range: 'bytes */' + size, ranges: true };
+    }
+    return {
+        status: 206, stream: fs.createReadStream(file, { start: first, end: last }), type,
+        length: last - first + 1, range: 'bytes ' + first + '-' + last + '/' + size, ranges: true,
+    };
+}
+
 // call(id, method, path, body, options) : like open(), with the answer read and
 // parsed: resolves with { status, body }. Never rejects.
 function call(id, method, requestPath, body, options) {
@@ -995,11 +1034,14 @@ function start(id) {
                     query: url.searchParams,
                     body: req.method === 'POST' ? await readBody(req) : {},
                     client: String(req.headers['x-olaf-client'] || 'this computer').slice(0, 60),
+                    range: String(req.headers.range || '').slice(0, 100),
                 };
                 const result = await handler(request);
                 if (result && result.stream) {
                     const headers = { 'Content-Type': result.type || 'application/octet-stream' };
                     if (Number.isInteger(result.length)) headers['Content-Length'] = result.length;
+                    if (typeof result.range === 'string') headers['Content-Range'] = result.range;
+                    if (result.ranges === true) headers['Accept-Ranges'] = 'bytes';
                     res.writeHead(result.status || 200, headers);
                     result.stream.pipe(res);
                     result.stream.on('error', () => res.destroy());
@@ -1084,7 +1126,7 @@ function start(id) {
 
 module.exports = {
     ID_RULE, RESERVED, ServiceError,
-    appendLine, call, checkManifest, checkSetting, haveCommand, installationId, installed, isOn, locations,
+    appendLine, call, checkManifest, checkSetting, fileAnswer, haveCommand, installationId, installed, isOn, locations,
     manifest, open, prepare, readJson, readSettings, readText, release, requestStop, runInfo, running,
     settingsHash, start,
     textHash, timestamp, validId, workDir, writeJson, writeSettings, writeText,

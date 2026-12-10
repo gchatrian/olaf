@@ -1,0 +1,42 @@
+{
+  "id": "ai-video-surveillance",
+  "name": "AI Video Surveillance",
+  "summary": "Cameras watched on a Hailo-10H accelerator: Olaf looks at what they see and tells you what matters, with a clip. For a Raspberry Pi with the AI HAT+ 2.",
+  "version": "1.0.0",
+  "start": "server.js",
+  "command": "cli.js",
+  "skill": true,
+  "page": true,
+  "requires": [
+    { "command": "hailortcli", "why": "to use the Hailo-10H accelerator: this service works only on a Raspberry Pi with the AI HAT+ 2" },
+    { "command": "python3", "why": "to run the detector" },
+    { "command": "ffmpeg", "why": "to read and record the cameras" },
+    { "command": "ffprobe", "why": "to check the stream of a camera" }
+  ],
+  "settings": [
+    { "key": "MODEL", "label": "Detection model", "type": "text", "default": "/usr/share/hailo-models/yolov8m_h10.hef",
+      "help": "The model file (.hef) that finds the objects, compiled for the Hailo-10H. The default one comes with the hailo-models package." },
+    { "key": "OBJECTS", "label": "Objects that are watched", "type": "text", "default": "person, car, truck, bus, motorcycle, bicycle",
+      "help": "The objects that open an episode, separated by commas. Others that the model knows: dog, cat, bird, horse. A camera can have a list of its own." },
+    { "key": "MIN_SCORE", "label": "Lowest score of an object", "type": "integer", "min": 30, "max": 95, "default": 55, "unit": "percent",
+      "help": "How sure the model must be before an object counts. Lower: more is seen, with more false alarms." },
+    { "key": "DETECT_FPS", "label": "Frames examined per camera", "type": "integer", "min": 1, "max": 15, "default": 5, "unit": "per second",
+      "help": "How many frames of each camera are examined every second." },
+    { "key": "QUIET_SECONDS", "label": "Quiet time that ends an episode", "type": "integer", "min": 5, "max": 600, "default": 30, "unit": "seconds",
+      "help": "An episode ends when nothing has moved for this long. What happens before that belongs to the same episode, and Olaf is told once." },
+    { "key": "SILENT_SECONDS", "label": "Silence before a camera is reported", "type": "integer", "min": 30, "max": 3600, "default": 120, "unit": "seconds",
+      "help": "A camera that sends no video for this long is reported to Olaf." },
+    { "key": "CLIP_SECONDS", "label": "Longest clip of an episode", "type": "integer", "min": 10, "max": 600, "default": 120, "unit": "seconds",
+      "help": "The clip kept for an episode covers its first part, up to this length. The rest stays in the recording for as long as that is kept." },
+    { "key": "KEEP_HOURS", "label": "Hours of recording kept", "type": "integer", "min": 1, "max": 720, "default": 24, "unit": "hours",
+      "help": "Each camera is recorded all the time and the oldest part is deleted. A camera in full quality can take 3 GB per hour." },
+    { "key": "KEEP_DAYS", "label": "Days of episodes kept", "type": "integer", "min": 1, "max": 3650, "default": 30, "unit": "days",
+      "help": "The pictures and the clip of an episode are deleted after this many days." },
+    { "key": "MAX_STORAGE_GB", "label": "Most disk space used", "type": "integer", "min": 1, "max": 100000, "default": 50, "unit": "GB",
+      "help": "When recordings and episodes take more than this, the oldest recording is deleted first, then the oldest episodes." }
+  ],
+  "activities": [
+    { "id": "ai-video-surveillance-daily", "name": "AI Video Surveillance daily report", "when": "0 21 * * *",
+      "text": "Daily report of the cameras: follow the section \"Daily report\" of the ai-video-surveillance skill." }
+  ]
+}

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>AI Video Surveillance</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="loading">
+
+<header>
+  <div class="brand">
+    <span class="logo" aria-hidden="true">V</span>
+    <span class="title">AI Video Surveillance</span>
+  </div>
+  <div class="head-right">
+    <span id="link" class="pill" role="status">Loading</span>
+    <a class="button" href="/">Dashboard</a>
+  </div>
+</header>
+
+<nav id="tabs" aria-label="Sections">
+  <button type="button" data-tab="cameras" class="active" aria-current="true">Cameras</button>
+  <button type="button" data-tab="episodes">Episodes</button>
+  <button type="button" data-tab="journal">Journal</button>
+</nav>
+
+<main>
+  <div id="problem" class="banner bad" role="alert" hidden></div>
+
+  <article id="stopped" class="card" hidden>
+    <h2>AI Video Surveillance is not running</h2>
+    <p id="stopped-text"></p>
+    <p>Turn it on in the Services section of the dashboard, or with this command on Olaf's computer:</p>
+    <pre class="output">olaf service on ai-video-surveillance</pre>
+    <p class="hint">This page keeps trying, and shows the cameras as soon as the service answers.</p>
+  </article>
+
+  <p id="loading" class="hint">Loading the cameras&hellip;</p>
+
+  <section id="tab-cameras" aria-label="Cameras">
+    <article id="no-camera" class="card" hidden>
+      <h2>No camera yet</h2>
+      <p>A camera is added by asking Olaf, who guides you step by step, or with these commands on Olaf's computer:</p>
+      <pre class="output">olaf ai-video-surveillance camera find
+olaf ai-video-surveillance camera add NAME LABEL
+olaf ai-video-surveillance camera connect NAME</pre>
+      <p class="hint">The password of a camera is typed in a terminal or read from a file: it is never asked for in this page.</p>
+    </article>
+    <div id="camera-cards"></div>
+    <p id="summary" class="hint"></p>
+  </section>
+
+  <section id="tab-episodes" aria-label="Episodes" hidden>
+    <div class="toolbar">
+      <div class="segmented" id="range" role="group" aria-label="Period">
+        <button type="button" data-hours="24" aria-pressed="true">24 hours</button>
+        <button type="button" data-hours="168" aria-pressed="false">7 days</button>
+        <button type="button" data-hours="720" aria-pressed="false">30 days</button>
+      </div>
+      <span id="episode-count" class="hint"></span>
+    </div>
+    <p id="episodes-empty" class="hint" hidden>No episode in this period.</p>
+    <div id="episode-list"></div>
+  </section>
+
+  <section id="tab-journal" aria-label="Journal" hidden>
+    <article class="card">
+      <div class="card-head">
+        <h2>Journal</h2>
+      </div>
+      <p class="hint lead">What happened in the last 24 hours: episodes, cameras, silences, and the notes written by Olaf.</p>
+      <p id="journal-empty" class="hint" hidden>Nothing yet.</p>
+      <div id="journal-list" class="journal"></div>
+    </article>
+  </section>
+</main>
+
+<script src="/service-kit.js" defer></script>
+<script src="page.js" defer></script>
+</body>
+</html>

@@ -666,7 +666,7 @@ class HttpError extends Error {
 
 const SECURITY_HEADERS = {
     'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-        "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
@@ -1246,7 +1246,10 @@ async function forwardToService(req, res, lib, service, requestPath) {
     };
     let answer;
     try {
-        answer = await lib.open(service.id, req.method, requestPath, body, { 'X-Olaf-Client': clientAddress(req) });
+        const passed = { 'X-Olaf-Client': clientAddress(req) };
+        // A browser asks for a video in parts: the part it wants goes on to the service.
+        if (req.method === 'GET' && typeof req.headers.range === 'string') passed.Range = req.headers.range.slice(0, 100);
+        answer = await lib.open(service.id, req.method, requestPath, body, passed);
     } catch (e) {
         if (e instanceof lib.ServiceError) {
             audit(e.status);
@@ -1259,6 +1262,8 @@ async function forwardToService(req, res, lib, service, requestPath) {
     const headers = Object.assign({}, SECURITY_HEADERS);
     headers['Content-Type'] = answer.headers['content-type'] || 'application/octet-stream';
     if (answer.headers['content-length'] !== undefined) headers['Content-Length'] = answer.headers['content-length'];
+    if (answer.headers['content-range'] !== undefined) headers['Content-Range'] = answer.headers['content-range'];
+    if (answer.headers['accept-ranges'] !== undefined) headers['Accept-Ranges'] = answer.headers['accept-ranges'];
     res.writeHead(answer.statusCode, headers);
     answer.on('error', () => res.destroy());
     res.on('close', () => answer.destroy());   // the browser left: stop reading from the service

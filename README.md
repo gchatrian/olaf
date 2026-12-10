@@ -94,13 +94,13 @@ A butler knows the house, remembers what was asked yesterday, gets on with the r
 - **Your projects.** Run long jobs on the home computer and tell you when they are done.
 - **Reminders and routines.** Ask for something at a set time, once or regularly: a reminder on a given date, a report every morning. Everything pending is also written down in its journal, so it can remind you tomorrow of what you left open today.
 
-**Handyman of the house.** Through its services Olaf also looks after things outside the computer. The first one, [Gairdener](#gairdener-plants-watered-on-what-the-soil-says), waters the plants: a small device reads the soil and drives a valve, and Olaf decides when to water. A service is a folder of files, so the house can gain new ones over time: see [Where it is going](#where-it-is-going).
+**Handyman of the house.** Through its services Olaf also looks after things outside the computer. The first one, [Gairdener](#gairdener-plants-watered-on-what-the-soil-says), waters the plants: a small device reads the soil and drives a valve, and Olaf decides when to water. The second, [AI Video Surveillance](#ai-video-surveillance-cameras-that-olaf-watches-for-you), watches the cameras: an AI accelerator on a Raspberry Pi finds people and vehicles, and Olaf looks at the pictures and tells you only what matters. A service is a folder of files, so the house can gain new ones over time: see [Where it is going](#where-it-is-going).
 
 Anything you can describe in a sentence and that a computer with a browser can do is a candidate. You add a new skill by writing a rule in plain English in its `CLAUDE.md`, and a new job that runs all the time by adding a service.
 
 ## Examples
 
-From a garden that Olaf waters by reading the soil, to the everyday care of the computer, to the optional browser.
+From a garden that Olaf waters by reading the soil and cameras it watches for you, to the everyday care of the computer, to the optional browser.
 
 ### 1. Watering plants: sensors, weather and a valve
 
@@ -114,11 +114,29 @@ The assistant meets the physical world. A small device in the garden, powered by
 
 This is Gairdener, a service included with Olaf. It has a section of its own below: [Gairdener](#gairdener-plants-watered-on-what-the-soil-says).
 
-### 2. Looking after the computer
+### 2. Watching the cameras: a message only when it matters
+
+A camera with motion detection sends an alert for every car that passes. Here the video is examined on Olaf's own computer, a Raspberry Pi with an AI accelerator that finds people and vehicles. Olaf then looks at the pictures of what happened, applies the rules you gave it in plain words, and writes to you only when it matters.
+
+> **Olaf:** Front gate, 15:42. A courier in a yellow jacket came in from the street, left a parcel behind the gate and went back to a white van. *(with a picture)*
+>
+> **You:** Show me the clip.
+>
+> **Olaf:** Here it is: 24 seconds. *(with the video)*
+>
+> **You:** I am away until Sunday. Tell me about anyone who comes in.
+>
+> **Olaf:** Written in the rules of the cameras: "Away until Sunday: tell me at once about anyone inside the gate (until 2027-03-21)."
+
+The cars in the street and the postman at the usual hour end up in one line of the evening report. From outside the house, the page of the service shows what each camera sees now and the episodes of the day with their clips.
+
+This is AI Video Surveillance, a service included with Olaf for a Raspberry Pi 5 with the AI HAT+ 2. It has a section of its own below: [AI Video Surveillance](#ai-video-surveillance-cameras-that-olaf-watches-for-you).
+
+### 3. Looking after the computer
 
 The animation at the top shows the basic job. You ask how much disk space is left and get the answer. You ask to delete the backups older than 30 days: these are files Olaf did not create, so it stops, tells you what it is about to delete and waits for your OK. After the deletion it confirms and records everything in the day's journal.
 
-### 3. A report every morning, on a schedule
+### 4. A report every morning, on a schedule
 
 You want to find the state of the computer in the chat every morning, without asking. You tell Olaf once:
 
@@ -136,7 +154,7 @@ From then on the request reaches Olaf every day at 08:00, as if you had just sen
 
 Each activity is a small text file in Olaf's folder. You can also create, change, suspend and remove activities from a terminal with `olaf schedule` or, as in the picture, from the web dashboard. A scheduled request is carried out with nobody watching: critical operations still wait for your confirmation on Telegram. Details: [docs/scheduling.md](docs/scheduling.md).
 
-### 4. Website statistics, through the browser
+### 5. Website statistics, through the browser
 
 You run a small website and want to know how it is doing, without opening a laptop. Once, on Olaf's computer, you sign in to the site's analytics dashboard in Chrome. From then on, from your phone:
 
@@ -146,7 +164,7 @@ You run a small website and want to know how it is doing, without opening a lapt
 
 Olaf opens the dashboard in Chrome, reads the figures and replies in the chat.
 
-### 5. Managing an X account, through the browser
+### 6. Managing an X account, through the browser
 
 You are signed in to your X account in Chrome on Olaf's computer. From your phone you ask what is new; Olaf reads the notifications, drafts a reply without sending it, and posts it only after your OK.
 
@@ -156,7 +174,7 @@ In the same way you can ask Olaf to draft a post from a few notes, collect the q
 
 The same works for any website you use through a browser: checking an order, reading a report, filling in a form for you to review. Olaf never types your passwords: you do the logins yourself, and actions such as sending, buying or publishing still require your confirmation. Setup and rules: [docs/usage.md](docs/usage.md#10-browser-use-optional); risks: [docs/security.md](docs/security.md).
 
-### 6. Two Olafs that talk to each other
+### 7. Two Olafs that talk to each other
 
 You run Olaf on two computers: a Raspberry Pi that is always on and your Windows PC. With `REMOTE_CONTROL=yes` in both `olaf.conf` files, the two sessions, signed in to the same Claude account, can see each other and exchange messages. No extra network setup is needed: the messages travel through your Claude account.
 
@@ -171,7 +189,6 @@ Each Olaf works only on its own computer and keeps its own rules: a message from
 Olaf is built to grow into the butler of the whole house: one assistant for the computer, for your accounts and for the things in the house. Planned directions:
 
 - **Home automation.** Lights, heating, plugs and sensors through Home Assistant or similar platforms: "turn off the heating, I'm back on Sunday".
-- **Cameras.** Watching home cameras with on-device AI and sending you a clip only when something happens.
 - **Real-time triggers.** Acting on events, not only on your messages and at set times: a new email, a sensor, a website change.
 - **Several agents, the best one for each task.** One Olaf coordinating dedicated Claude Code sessions, each with the model that suits its job.
 - **Voice.** Voice messages in, short spoken answers out.
@@ -192,6 +209,7 @@ These are directions, not features of the current release. Contributions and ide
 - **Web dashboard (optional).** A password-protected page, served by Olaf's computer, shows the state of the installation and lets you start and stop the assistant, switch autostart and the nightly job on and off, change the settings, edit the rules, manage the scheduled activities and the services, and read the journal and the logs from a browser. See [docs/dashboard.md](docs/dashboard.md).
 - **Services (optional).** Additions that run next to Olaf, each with a process of its own: a service is turned on and off with one command, has its own settings and, for some, its own page in the dashboard, and tells Olaf when something needs attention. See [docs/services.md](docs/services.md).
 - **Gairdener (optional service).** Plant care: devices with soil moisture sensors and an irrigation valve, watering limits enforced by the service, the weather forecast, and two reviews a day in which Olaf decides whether to water. See [docs/gairdener.md](docs/gairdener.md).
+- **AI Video Surveillance (optional service, for a Raspberry Pi with a Hailo-10H accelerator).** Cameras watched on the device: people and vehicles found by the accelerator, continuous recording, episodes with pictures and a clip, and Olaf deciding from your rules what to tell you. See [docs/ai-video-surveillance.md](docs/ai-video-surveillance.md).
 
 ## The web dashboard
 
@@ -223,7 +241,7 @@ The **Services** section of the web dashboard does the same from a browser, and 
 
 ![The Services section of the web dashboard: the Gairdener service, turned on and running, with the buttons to restart it, open its page, change its settings and read its log](docs/images/dashboard-services.png)
 
-The service included with Olaf is Gairdener, presented in the next section. How services work, and how to write one, is in [docs/services.md](docs/services.md).
+The services included with Olaf are Gairdener and AI Video Surveillance, presented in the next two sections. How services work, and how to write one, is in [docs/services.md](docs/services.md).
 
 ## Gairdener: plants watered on what the soil says
 
@@ -305,6 +323,72 @@ Whoever decided, every watering, refusal, plan and alert is written in the journ
 | [docs/gairdener-hardware.md](docs/gairdener-hardware.md) | The device: parts, circuit, wiring |
 | [docs/gairdener-firmware.md](docs/gairdener-firmware.md) | The firmware of the device: installation, setup, the messages it exchanges with the service |
 
+## AI Video Surveillance: cameras that Olaf watches for you
+
+AI Video Surveillance watches the cameras of the house on a Raspberry Pi 5 with the Raspberry Pi AI HAT+ 2. The accelerator finds people and vehicles in the video. The service records the cameras and groups what happens into episodes, each with its pictures and a clip. Olaf looks at the pictures, reads your rules and decides what to tell you on Telegram.
+
+A camera with motion detection alerts you for every shadow, and it cannot know what you care about. Here the video is examined and recorded on a computer in your house, and the one who reads the pictures knows what you asked for: who is expected today, what you never want to hear about, that you are away until Sunday.
+
+### How the parts fit
+
+| Part | What it does |
+|---|---|
+| **Camera** | An IP camera that gives its video over RTSP. A Reolink camera is set up from its address, user name and password; another camera from the addresses of its streams. |
+| **Detector** | A program on the Hailo-10H accelerator. It examines a few frames per second of every camera and finds people, cars, trucks, buses, motorcycles and bicycles. |
+| **Service** | A process on Olaf's computer. It records every camera all the time, follows what the detector finds, opens an episode when a person or a vehicle appears or moves and closes it when the scene is quiet again. For each episode it keeps pictures of the scene, pictures of the single objects and a clip. |
+| **Olaf** | Is told once per episode. It looks at the pictures, reads the rules you wrote in your own words, and decides: a message now, a line in the daily report, or nothing. |
+| **Dashboard** | A page with what each camera sees now, the episodes with their pictures and clips, and the journal. It is optional, and it is how you look at the cameras from outside the house. |
+
+Three things do not depend on Olaf's judgement. Recording and detection go on whether or not Olaf is running. The service tells Olaf about an episode once, and no more than a few times per hour, so a busy street cannot flood you. And the password of a camera is typed in a terminal or read from a file: it never goes through Telegram.
+
+### What you need
+
+- A Raspberry Pi 5 with the Raspberry Pi AI HAT+ 2 (Hailo-10H) and its software packages.
+- One or more IP cameras that give H.264 or H.265 video over RTSP, on the same network.
+- Disk space for the recordings: a camera in 4K can take 3 GB per hour. You set how many hours are kept and the most space used.
+
+### Setup in three steps
+
+1. **Turn the service on:**
+
+   ```bash
+   olaf service on ai-video-surveillance
+   ```
+
+2. **Add a camera.** Tell Olaf on Telegram that you have a camera to add, and it guides you, or do it in a terminal:
+
+   ```bash
+   olaf ai-video-surveillance camera find
+   olaf ai-video-surveillance camera add gate Front gate
+   olaf ai-video-surveillance camera connect gate
+   ```
+
+   The last command asks for the address, the user name and the password of the camera.
+
+3. **Tell Olaf what you want to know:** what the camera looks at, who is expected and when, what is ordinary. Olaf writes it in the rules of the cameras, a text file in your own words that you can also edit.
+
+From then on Olaf assesses every episode, and sends you a report every evening at 21:00.
+
+### On Telegram
+
+> **Olaf:** Front gate, 23:10. A person in a dark hooded jacket is standing at the gate and looking into the garden; no vehicle in sight. Nobody is expected at this hour. *(with a picture)*
+>
+> **You:** What is happening now?
+>
+> **Olaf:** The gate now: nobody in view. *(with a picture)*
+>
+> **You:** Stop telling me about the cars in the street.
+>
+> **Olaf:** Written in the rules of the cameras: "Cars passing in the street: never tell me, count them in the daily report."
+
+Olaf describes what is visible and never says who a person is from the face. It says "probably the gardener" only when your rules say that a gardener comes at that time and what it sees fits.
+
+> **Warning:** This service records people. Point the cameras at your own property and check the rules on video surveillance of the place where you live. The pictures Olaf looks at are sent to the Claude service, like everything Olaf reads; recordings and clips stay on the computer, except the ones Olaf sends you on Telegram. See [section 14 of the guide](docs/ai-video-surveillance.md#14-security-and-privacy).
+
+| Guide | Contents |
+|---|---|
+| [docs/ai-video-surveillance.md](docs/ai-video-surveillance.md) | The service: requirements, turning it on, adding a camera, episodes, what Olaf does, the page in the dashboard, recordings and disk space, settings and commands |
+
 ## Requirements
 
 - A computer that stays on, with at least 4 GB of RAM: a Raspberry Pi 4 or 5, any other Linux system with systemd, a Mac running macOS 13 or later, or a PC running Windows 10 or 11.
@@ -355,6 +439,7 @@ The installer creates Olaf's working folder (`~/olaf` by default) and registers 
 | [docs/gairdener.md](docs/gairdener.md) | The Gairdener service: plant care with soil sensors, the weather forecast and an irrigation valve |
 | [docs/gairdener-hardware.md](docs/gairdener-hardware.md) | Building a Gairdener device: parts, circuit, wiring |
 | [docs/gairdener-firmware.md](docs/gairdener-firmware.md) | The firmware of a Gairdener device: installation, setup, protocol |
+| [docs/ai-video-surveillance.md](docs/ai-video-surveillance.md) | The AI Video Surveillance service: cameras watched on a Raspberry Pi with a Hailo-10H accelerator, episodes with pictures and clips, your rules for Olaf |
 
 ## Architecture
 
@@ -415,6 +500,7 @@ The installer adds one command, identical on all platforms:
 | `olaf dashboard` | Show the state of the web dashboard; `on`, `off`, `restart` and `password` manage it |
 | `olaf service` | List the services; `status`, `on`, `off`, `restart`, `settings`, `set` and `log` manage them |
 | `olaf gairdener` | The command of the Gairdener service: state, sensors, watering, plans, devices |
+| `olaf ai-video-surveillance` | The command of the AI Video Surveillance service: cameras, episodes, clips, pictures, silence |
 | `olaf help` | List the commands |
 
 See [docs/usage.md](docs/usage.md) for details. A service adds a command with its own name, such as `olaf gairdener`, which answers while the service is on.
@@ -434,6 +520,8 @@ dashboard/                       web dashboard: server and page
 services/lib/                    services: what all of them share, and the "olaf service" command
 services/gairdener/              Gairdener: process, command, page, rules for Olaf,
                                  firmware for the device
+services/ai-video-surveillance/  AI Video Surveillance: process, detector, command, page,
+                                 rules for Olaf
 docs/                            documentation
 LICENSE                          MIT license
 ```
@@ -449,7 +537,7 @@ The repository contains no tokens, passwords or journals; these exist only on th
 - **Confirmations for critical operations are rules, not a technical control.** The model follows them, but nothing enforces them at the system level.
 - **Scheduled requests run with nobody watching.** Schedule requests that report rather than act; critical operations still wait for your confirmation.
 - **The web dashboard is a second way in.** It is off by default, requires a password and answers only on Olaf's own computer unless you decide otherwise. Never expose its port to the internet.
-- **A service acts with nobody watching.** Each is off until you turn it on. Gairdener opens a water valve: its limits are enforced by the service, its devices connect over the local network without encryption, and its port must never be exposed to the internet.
+- **A service acts with nobody watching.** Each is off until you turn it on. Gairdener opens a water valve: its limits are enforced by the service, its devices connect over the local network without encryption, and its port must never be exposed to the internet. AI Video Surveillance records your cameras: the recordings stay on Olaf's computer, the pictures Olaf looks at are sent to the Claude service, and the page of the cameras is behind the sign-in of the dashboard.
 - **Prefer a dedicated machine** that holds no data you cannot afford to lose.
 
 The full discussion is in [docs/security.md](docs/security.md).

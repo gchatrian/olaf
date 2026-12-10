@@ -1,0 +1,77 @@
+/* The page of the AI Video Surveillance service. Colours, cards, buttons and forms come
+   from the style sheet of the dashboard (/app.css): this file adds what only this page has. */
+
+body.loading main > section, body.stopped main > section, body.stopped nav { display: none; }
+body:not(.loading) #loading { display: none; }
+nav button[aria-current="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* On a phone the name of the service gives way, never the buttons beside it. */
+header .head-right { flex-shrink: 0; }
+@media (max-width: 480px) {
+    header .title { font-size: 15px; line-height: 1.25; }
+}
+
+.card > p { margin: 0 0 10px; }
+.card > h2 { margin-bottom: 10px; }
+.card > .hint.lead { margin: 0 0 14px; }
+button.small, a.button.small { padding: 3px 10px; font-size: 13px; }
+
+.segmented { display: inline-flex; }
+.segmented button { border-radius: 0; padding: 4px 11px; font-size: 13px; margin-left: -1px; }
+.segmented button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+.segmented button:last-child { border-radius: 0 8px 8px 0; }
+.segmented button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); position: relative; }
+
+/* One camera: its picture, refreshed every few seconds. */
+#camera-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; margin-bottom: 16px; }
+#camera-cards .card { margin-bottom: 0; }
+.camera-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.camera-title h2 { overflow-wrap: anywhere; }
+.frame { position: relative; margin: 0 0 8px; border-radius: 8px; overflow: hidden; background: var(--code-bg); aspect-ratio: 16 / 9; }
+.frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.frame .frame-note {
+    position: absolute; inset: 0; margin: 0; padding: 12px; display: flex; align-items: center; justify-content: center;
+    text-align: center; color: var(--muted);
+}
+.frame .frame-time {
+    position: absolute; right: 8px; bottom: 8px; margin: 0; padding: 1px 8px; border-radius: 10px; font-size: 12px;
+    background: rgba(0, 0, 0, 0.6); color: #fff; font-variant-numeric: tabular-nums;
+}
+.camera .meta { margin: 2px 0; overflow-wrap: anywhere; }
+.camera .actions { margin-top: 8px; }
+
+/* The episodes, the newest first: a line each, opened to see pictures and clip. */
+.episode { padding: 0; overflow: hidden; margin-bottom: 10px; }
+.episode-line {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 0;
+    background: none; text-align: left; font-weight: 400;
+}
+.episode-line:hover { background: var(--code-bg); }
+.thumb { flex: none; width: 112px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--code-bg); }
+.episode-words { flex: 1 1 auto; min-width: 0; }
+.episode-when { font-weight: 700; }
+.episode-seen { overflow-wrap: anywhere; }
+.episode-words .hint { margin: 0; }
+.episode-detail { padding: 4px 12px 14px; border-top: 1px solid var(--line); }
+.episode-detail h3 { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 14px 0 6px; }
+.episode-detail ul { margin: 0; padding-left: 18px; }
+.episode-detail li { overflow-wrap: anywhere; }
+.views { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.views a { display: block; }
+.views img { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--code-bg); }
+.views figure { margin: 0; }
+.views figcaption { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+.crops { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.crops img { height: 120px; width: auto; border-radius: 6px; background: var(--code-bg); }
+video { display: block; width: 100%; max-height: 70vh; margin-top: 8px; border-radius: 8px; background: #000; }
+
+.journal { border-top: 1px solid var(--line); }
+.journal:empty { display: none; }
+.journal-row { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.journal-when { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.journal-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 520px) {
+    .thumb { width: 88px; }
+    .episode-line { gap: 10px; padding: 9px 10px; }
+}

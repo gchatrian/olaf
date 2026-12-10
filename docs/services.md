@@ -2,7 +2,7 @@
 
 A service is an optional addition to Olaf: a program that runs on Olaf's computer beside the assistant and gives it something new to work with. A service has a process of its own, its own settings, its own command, its own rules for Olaf and, when it needs one, its own page in the web dashboard. Every service is off after installation. It is turned on, turned off and configured in a terminal with the `olaf service` command, or in the **Services** section of the web dashboard.
 
-The service included today is **Gairdener**, which looks after plants with soil sensors and an irrigation valve; it is described in [Gairdener](gairdener.md). This document describes what all services have in common: how they are turned on and off, where their settings are, how they reach Olaf, and, in the last section, how a service is written.
+Two services are included today: **Gairdener**, which looks after plants with soil sensors and an irrigation valve, described in [Gairdener](gairdener.md), and **AI Video Surveillance**, which watches the cameras of the house on a Raspberry Pi with a Hailo-10H accelerator, described in [AI Video Surveillance](ai-video-surveillance.md). This document describes what all services have in common: how they are turned on and off, where their settings are, how they reach Olaf, and, in the last section, how a service is written.
 
 > **Warning:** A service is a program that runs with everything your user can do on the computer, and what it reports reaches Olaf's session. Before turning a service on, read its own guide and what [Security](security.md) says about services.
 
@@ -499,7 +499,9 @@ services/
 
 The installer copies the whole folder `services/` to `script/services/` in Olaf's folder, replacing the previous copy. Nothing else in Olaf has to be changed: the new service appears in `olaf service` and in the **Services** section of the dashboard.
 
-The code is plain JavaScript in the CommonJS form (`require`), run by Bun. Use only the modules that begin with `node:` and what Bun provides without packages: the installer does not install dependencies. The same files must run on Linux, macOS and Windows.
+The process and the command of a service are JavaScript files in the CommonJS form (`require`), run by Bun: they use the shared library, which is JavaScript. A service can include programs written in other languages, which its process starts. The installer does not install dependencies: the JavaScript files use only the modules that begin with `node:` and what Bun provides without packages, and every program that the service needs on the computer, such as `python3`, is listed in `requires` and installed as the guide of the service describes.
+
+A service runs from the same files on Linux, macOS and Windows, unless it is made for one system. Such a service says so in its `summary` and in its guide, and lists in `requires` a program that exists only on that system: `olaf service on` then refuses to turn it on elsewhere.
 
 The ID is 2 to 24 characters: lowercase letters, digits and hyphens, starting with a letter. It cannot be a word that the `olaf` command or the folder already uses: `status`, `start`, `stop`, `restart`, `show`, `compact`, `log`, `autostart`, `nightly`, `schedule`, `send`, `console-input`, `dashboard`, `help`, `service`, `services`, `lib`.
 
@@ -606,17 +608,21 @@ await ctx.api((request) => {
 | `query` | The parameters after `?`, as a `URLSearchParams` object. |
 | `body` | For a `POST`, the JSON object that was sent, of at most 1 MB; otherwise an empty object. |
 | `client` | Who is asking: the address of the browser when the request comes through the dashboard, `this computer` when it comes from the command of the service. |
+| `range` | The `Range` header of the request, or an empty text when there is none. `lib.fileAnswer` reads it. |
 
 | The handler | The answer |
 |---|---|
 | Returns `{ body }` or `{ status, body }` | The object `body` as JSON, with status 200 unless another is given. |
 | Returns `{ stream, type, length }` | The content of a readable stream with that content type, for images and other files. |
+| Returns `lib.fileAnswer(file, type, request)` | The file at that path with that content type: the whole file, or the part the browser asked for. |
 | Throws `new lib.ServiceError(status, message)` | `{ "error": "<message>" }` with that status. Write the message as a complete sentence for the user: the page and the command show it as it is. Use 400 for a request that is not valid, 404 for something that does not exist, 409 for something that cannot be done now. A third argument, an object with one sentence for each field that was refused, is added to the answer as `errors`. |
 | Throws anything else | Status 500 with `Internal error: see log/service-<id>.log.`, and the error in the log. |
 
 The path `/-/stop` is reserved to the library: a `POST` to it ends the process as a request to stop does, with the functions registered by `ctx.onStop`, and never reaches the handler. It is how a service is stopped on Windows, where a process cannot be sent a signal.
 
 From another program of the service, such as its command, a request is made with `lib.call(id, method, path, body)`. It returns a promise of `{ status, body }` and never rejects: when the process is not running, the status is 503 and the body is `{ "error": "The service is not running." }`.
+
+A file kept by the service, such as a picture or a video, is answered with `lib.fileAnswer(file, type, request)`. A browser asks for a video in parts, and again for another part when the user moves within it: with the request as third argument the function answers the part named by `request.range` with status 206, and status 416 when the part is outside the file. Without the third argument it always answers the whole file. It throws a `ServiceError` with status 404 when the file is missing. Build the path in the service, from names it knows; never use a path or a file name as it arrives in the request.
 
 Check in the handler everything that arrives: the dashboard passes on what a signed-in browser sends, and the limits that matter must hold whoever asks.
 
@@ -650,6 +656,8 @@ Two rules follow from the way the page is served:
 
 - **Scripts and styles come from files.** The page is served with the content security policy of the dashboard: a `<script>` with code inside it and an `onclick` attribute are not executed, a `style` attribute is ignored, and nothing can be loaded from another site. Put the code in a `.js` file and the styles in a `.css` file of the page.
 - **What the service answers is shown as text.** Set it with `kit.el` and its `text`, or with `textContent`; never build HTML from it. A name typed by the user or sent by a device must not be able to become code in a signed-in page.
+
+A page shows pictures and plays video and sound that its service answers: give an `<img>`, a `<video>` or an `<audio>` an address under `api/`, such as `api/picture?camera=gate`. The dashboard passes on the `Range` header of the browser and the status and headers of a partial answer, so a video answered with `lib.fileAnswer` can be played from any point. Use MP4 with H.264 video for what must play in every browser.
 
 A page is one more way to give orders to the service, open to whoever can sign in to the dashboard. Ask for a confirmation, with `kit.confirm`, before an action with effects outside the computer, and enforce the limits in the process of the service, not in the page.
 
